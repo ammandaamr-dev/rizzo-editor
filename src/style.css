@@ -4,11 +4,11 @@
 
 :root {
   /* Identidade Rizzo Fotografia: vinho profundo, creme e dourado */
-  --bg: #110809;
-  --stage: #0c0607;
-  --surface: #150a0b;
-  --surface-2: #211315;
-  --surface-3: #2e1d1f;
+  --bg: #0a0809;
+  --stage: #060505;
+  --surface: #100d0e;
+  --surface-2: #1a1617;
+  --surface-3: #262122;
   --line: rgba(255, 255, 255, 0.1);
   --line-soft: rgba(255, 255, 255, 0.06);
   --text: #fbf3ea;
@@ -1357,10 +1357,9 @@ body {
   z-index: -1;
   pointer-events: none;
   background:
-    radial-gradient(55% 50% at 12% 28%, rgba(150, 22, 36, 0.32), transparent 70%),
-    radial-gradient(45% 45% at 88% 18%, rgba(196, 140, 52, 0.16), transparent 70%),
-    radial-gradient(60% 50% at 70% 95%, rgba(160, 24, 38, 0.24), transparent 70%),
-    linear-gradient(#14090a 0%, #100708 60%, #0c0607 100%);
+    radial-gradient(60% 55% at 10% 30%, rgba(120, 16, 30, 0.16), transparent 72%),
+    radial-gradient(65% 55% at 75% 100%, rgba(120, 16, 30, 0.12), transparent 72%),
+    linear-gradient(#0b090a 0%, #080707 60%, #060505 100%);
 }
 .app,
 .topbar {
@@ -1538,10 +1537,9 @@ body {
   place-items: center;
   padding: 24px;
   background:
-    radial-gradient(55% 50% at 12% 28%, rgba(150, 22, 36, 0.32), transparent 70%),
-    radial-gradient(45% 45% at 88% 18%, rgba(196, 140, 52, 0.16), transparent 70%),
-    radial-gradient(60% 50% at 70% 95%, rgba(160, 24, 38, 0.24), transparent 70%),
-    #110809;
+    radial-gradient(60% 55% at 10% 30%, rgba(120, 16, 30, 0.18), transparent 72%),
+    radial-gradient(65% 55% at 75% 100%, rgba(120, 16, 30, 0.14), transparent 72%),
+    #080707;
   transition:
     opacity 380ms var(--ease-out),
     transform 380ms var(--ease-out);
