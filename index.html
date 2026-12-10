@@ -358,19 +358,26 @@
 
     <div class="sheet" id="stepSheet" role="dialog" aria-modal="true" aria-labelledby="stepTitle" hidden>
       <div class="sheet-card step-card">
-        <div class="sheet-head">
-          <div>
-            <h2 id="stepTitle">Criar a pasta</h2>
-            <small id="stepInfo"></small>
-          </div>
-          <button class="icon-btn" id="stepClose" aria-label="Cancelar"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M6 6l12 12M18 6L6 18"/></svg></button>
+        <button class="icon-btn step-close" id="stepClose" aria-label="Cancelar"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M6 6l12 12M18 6L6 18"/></svg></button>
+        <div class="step-pane step-name-pane" id="stepNamePane">
+          <h2 id="stepTitle">Nova pasta</h2>
+          <p class="step-sub" id="stepNameSub">Qual o nome da pasta?</p>
+          <input type="text" class="step-input step-input-big" id="stepName" placeholder="Ex.: Ensaio Ana" maxlength="60" autocomplete="off" enterkeyhint="next" />
+          <button class="primary-btn wide" id="stepNext">Continuar</button>
         </div>
-        <p class="hint step-hint">Toque nas fotos que entraram por engano para tirar. Toque de novo para voltar.</p>
-        <div class="step-thumbs" id="stepThumbs"></div>
-        <label class="step-label" for="stepName">Nome da pasta</label>
-        <input type="text" class="step-input" id="stepName" placeholder="Ex.: Ensaio Ana" maxlength="60" />
-        <button class="primary-btn wide" id="stepCreate">Criar pasta</button>
-        <button class="link-btn step-skip" id="stepSkip">Editar sem pasta</button>
+        <div class="step-pane" id="stepPhotosPane" hidden>
+          <div class="sheet-head">
+            <div>
+              <h2 id="stepFolderTitle">Pasta</h2>
+              <small id="stepInfo"></small>
+            </div>
+            <button class="link-btn" id="stepRename">Trocar nome</button>
+          </div>
+          <p class="hint step-hint">Toque nas fotos que entraram por engano para tirar. Toque de novo para voltar.</p>
+          <div class="step-thumbs" id="stepThumbs"></div>
+          <button class="primary-btn wide" id="stepCreate">Criar pasta</button>
+          <button class="link-btn step-skip" id="stepSkip">Editar sem pasta</button>
+        </div>
       </div>
     </div>
 

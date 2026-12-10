@@ -351,16 +351,8 @@ $('popNewOk').onclick = () => newFolderFrom($<HTMLInputElement>('popNewName'), $
 $<HTMLInputElement>('popNewName').onkeydown = (e) => {
   if (e.key === 'Enter') $('popNewOk').click();
 };
-$('newFolderMain').onclick = () => {
-  $('homeNewRow').hidden = false;
-  const inp = $<HTMLInputElement>('homeNewName');
-  inp.scrollIntoView({ behavior: 'smooth', block: 'center' });
-  inp.focus({ preventScroll: true });
-};
-$('homeNew').onclick = () => {
-  $('homeNewRow').hidden = false;
-  $<HTMLInputElement>('homeNewName').focus();
-};
+$('newFolderMain').onclick = () => openStepName();
+$('homeNew').onclick = () => openStepName();
 $('homeNewOk').onclick = async () => {
   const f = await newFolderFrom($<HTMLInputElement>('homeNewName'), $('homeNewRow'));
   if (!f) return;
@@ -2849,11 +2841,8 @@ $<HTMLInputElement>('pickFiles').onchange = async () => {
     box.append(card);
   });
   stepCount();
-  const sh = $('stepSheet');
-  sh.hidden = false;
-  sh.classList.remove('is-closing');
-  $<HTMLInputElement>('stepName').value = '';
-  if (!isMobile()) setTimeout(() => $<HTMLInputElement>('stepName').focus(), 250);
+  if (stepFolderName) showStepPane('photos');
+  else openStepName(true);
   // miniaturas leves, uma de cada vez (não pesa a memória do celular)
   const gen = ++stepGen;
   for (let i = 0; i < pending.length; i++) {
@@ -2864,7 +2853,54 @@ $<HTMLInputElement>('pickFiles').onchange = async () => {
     imgs[i].src = u;
   }
 };
+let stepFolderName = '';
+function showStepPane(which: 'name' | 'photos') {
+  const sh = $('stepSheet');
+  sh.hidden = false;
+  sh.classList.remove('is-closing');
+  sh.classList.toggle('is-center', which === 'name');
+  $('stepNamePane').hidden = which !== 'name';
+  $('stepPhotosPane').hidden = which !== 'photos';
+  $('stepFolderTitle').textContent = stepFolderName;
+  if (which === 'name') setTimeout(() => $<HTMLInputElement>('stepName').focus(), 60);
+}
+// keepPhotos: as fotos já foram escolhidas (veio de "Escolher fotos")
+function openStepName(keepPhotos = false) {
+  if (!keepPhotos) {
+    pending = [];
+    keep = [];
+    stepGen++;
+  }
+  stepFolderName = '';
+  $<HTMLInputElement>('stepName').value = '';
+  $('stepNameSub').textContent = keepPhotos
+    ? `${plural(pending.length, 'foto escolhida', 'fotos escolhidas')}. Qual o nome da pasta?`
+    : 'Qual o nome da pasta? Depois você escolhe as fotos.';
+  $('stepNext').textContent = keepPhotos ? 'Continuar' : 'Continuar e escolher fotos';
+  showStepPane('name');
+}
+$('stepNext').onclick = () => {
+  const inp = $<HTMLInputElement>('stepName');
+  const name = inp.value.trim();
+  if (!name) {
+    inp.focus();
+    inp.classList.add('shake');
+    setTimeout(() => inp.classList.remove('shake'), 400);
+    return;
+  }
+  stepFolderName = name;
+  inp.blur();
+  if (pending.length) showStepPane('photos');
+  else $<HTMLInputElement>('pickFiles').click();
+};
+$('stepRename').onclick = () => {
+  $<HTMLInputElement>('stepName').value = stepFolderName;
+  $('stepNameSub').textContent = 'Qual o nome da pasta?';
+  $('stepNext').textContent = 'Continuar';
+  showStepPane('name');
+};
 function closeStep() {
+  stepFolderName = '';
   const sh = $('stepSheet');
   if (sh.hidden) return;
   sh.classList.add('is-closing');
@@ -2885,12 +2921,9 @@ $('stepSkip').onclick = () => {
   if (f) openFile(f);
 };
 $('stepCreate').onclick = async () => {
-  const inp = $<HTMLInputElement>('stepName');
-  const name = inp.value.trim();
+  const name = stepFolderName;
   if (!name) {
-    inp.focus();
-    inp.classList.add('shake');
-    setTimeout(() => inp.classList.remove('shake'), 400);
+    showStepPane('name');
     return;
   }
   const btn = $<HTMLButtonElement>('stepCreate');
@@ -2920,7 +2953,7 @@ $('stepCreate').onclick = async () => {
   }
 };
 $<HTMLInputElement>('stepName').onkeydown = (e) => {
-  if (e.key === 'Enter') $('stepCreate').click();
+  if (e.key === 'Enter') $('stepNext').click();
 };
 $('open').onclick = () => (previewCanvas ? goHome() : fileInput.click());
 fileInput.onchange = () => {
