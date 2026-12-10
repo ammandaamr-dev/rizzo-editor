@@ -1,4 +1,6 @@
 import './style.css';
+import { setupGate } from './gate';
+setupGate();
 import { Renderer } from './gl/renderer';
 import { FILTERS, GROUPS, type FilterDef } from './color/filters';
 import { buildLut, parseCube, sampleLut, type Lut } from './color/lut';
