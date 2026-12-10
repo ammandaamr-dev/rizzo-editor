@@ -2351,3 +2351,9 @@ body.is-locked .app {
 .sample-link:hover {
   opacity: 1;
 }
+.switch-row[hidden] {
+  display: none;
+}
+.car-hint {
+  margin: 8px 0 0;
+}

@@ -700,7 +700,7 @@ $('sheetDelete').onclick = async () => {
 
 // ———— Carrossel
 let carItems: CarItem[] = [];
-let carLayout: Layout = 'one';
+let carLayout: Layout = 'respiro';
 let carStyle: 'color' | 'bw' | 'all' = 'all';
 let carMargin = false;
 const carImgs = new Map<string, HTMLCanvasElement>();
@@ -740,9 +740,9 @@ async function ensureBwFlags() {
     await putPhoto(p);
   }
 }
-async function makeBwVersions() {
+async function makeBwVersions(limit = 10) {
   if (!sheetFolder) return;
-  const color = sheetPhotos.filter((p) => !isOrig(p) && !p.bw).slice(0, 10);
+  const color = sheetPhotos.filter((p) => !isOrig(p) && !p.bw).slice(0, limit);
   if (!color.length) {
     toast('Ainda não tem fotos prontas para transformar em P&B');
     return;
@@ -769,7 +769,7 @@ async function autoPick() {
     toast('Não tem fotos prontas nessa pasta ainda');
     return;
   }
-  const max = carLayout === 'pano' ? 5 : 10;
+  const max = carLayout === 'pano' ? 10 : 20;
   carItems = list.slice(0, max).map((p) => ({ id: p.id, ox: 0, oy: 0 }));
   if (carStyle === 'all') {
     // misto: intercala cor e P&B
@@ -782,6 +782,15 @@ async function autoPick() {
       if (!c[i] && !b[i]) break;
     }
     carItems = mix.map((p) => ({ id: p.id, ox: 0, oy: 0 }));
+  }
+  // modelos que abrem em P&B: põe uma foto P&B na frente (cria se não tiver)
+  if (LAYOUTS.find((l) => l.id === carLayout)?.bwFirst && carStyle !== 'color') {
+    let bw = sheetPhotos.find((p) => !isOrig(p) && p.bw && carItems.some((c) => c.id === p.id)) ?? sheetPhotos.find((p) => !isOrig(p) && p.bw);
+    if (!bw && carStyle === 'all') {
+      await makeBwVersions(1);
+      bw = sheetPhotos.find((p) => !isOrig(p) && p.bw);
+    }
+    if (bw) carItems = [{ id: bw.id, ox: 0, oy: 0 }, ...carItems.filter((c) => c.id !== bw!.id)].slice(0, max);
   }
   renderCarousel();
 }
@@ -804,6 +813,9 @@ async function renderCarousel() {
   };
   chips('carStyle', [['all', 'Misto'], ['color', 'Colorido'], ['bw', 'Preto e branco']], carStyle, (v) => (carStyle = v as typeof carStyle));
   chips('carLayout', LAYOUTS.map((l) => [l.id, l.label] as [string, string]), carLayout, (v) => (carLayout = v as Layout));
+  const def = LAYOUTS.find((l) => l.id === carLayout);
+  $('carLayoutHint').textContent = def?.hint ?? '';
+  $('carMarginRow').hidden = !['one', 'two', 'mix', 'pano'].includes(carLayout);
   $<HTMLInputElement>('carMargin').checked = carMargin;
 
   // escolher fotos
@@ -882,7 +894,10 @@ async function drawCarPreview() {
     const ph = sheetPhotos.find((p) => p.id === it.id);
     if (ph) await carImage(ph);
   }
-  const lay = layoutCells(carItems, carLayout, carMargin ? 36 : 0);
+  const lay = layoutCells(carItems, carLayout, carMargin ? 36 : 0, (id) => {
+    const im = carImgs.get(id);
+    return im ? im.width / im.height : 0.8;
+  });
   carCells = lay.cells;
   carSlides = carItems.length ? lay.slides : 0;
   prev.replaceChildren();
