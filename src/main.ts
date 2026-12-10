@@ -349,6 +349,12 @@ async function newFolderFrom(input: HTMLInputElement, row: HTMLElement) {
 }
 $('popNewOk').onclick = () => newFolderFrom($<HTMLInputElement>('popNewName'), $('popNewRow'));
 $<HTMLInputElement>('popNewName').onkeydown = (e) => e.key === 'Enter' && $('popNewOk').click();
+$('newFolderMain').onclick = () => {
+  $('homeNewRow').hidden = false;
+  const inp = $<HTMLInputElement>('homeNewName');
+  inp.scrollIntoView({ behavior: 'smooth', block: 'center' });
+  inp.focus({ preventScroll: true });
+};
 $('homeNew').onclick = () => {
   $('homeNewRow').hidden = false;
   $<HTMLInputElement>('homeNewName').focus();
@@ -371,7 +377,7 @@ async function renderFolders() {
   if (!folders.length) {
     const p = document.createElement('p');
     p.className = 'hint folder-empty';
-    p.textContent = 'Crie uma pasta para cada ensaio ou cliente. Na hora de exportar, escolha a pasta e as fotos ficam guardadas aqui.';
+    p.textContent = 'Crie uma pasta para cada cliente e adicione todas as fotos dela de uma vez. Depois é só abrir a pasta e editar uma por uma.';
     grid.append(p);
   }
   for (const f of folders) {
