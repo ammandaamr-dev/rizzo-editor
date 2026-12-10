@@ -39,7 +39,8 @@ pôr do sol, sol no cabelo, cinema dourado…). Sem IA: a luz pousa nas áreas c
 virados para o sol ganham brilho e o lado oposto recebe sombras quentes. Toque/arraste na foto para mudar de onde vem o sol;
 ajuste intensidade, calor, rosado, tamanho, raios, névoa, reflexo de lente e mais.
 
-**Luz atrás das pessoas** (aba Sol): o botão "Detectar pessoas automaticamente" acha as pessoas e a luz passa
+**Luz atrás das pessoas** (aba Sol): "Detectar automático" acha as pessoas (ou use "Selecionar com retângulo",
+que separa as pessoas do fundo pela cor e pelo contorno, sem IA) e a luz passa
 por trás delas, contornando cabelo e ombros do lado do sol. Ajuste com o pincel (Pintar pessoas / Apagar).
 O mesmo botão existe no Desfoque, para desfocar só o fundo.
 *Esta é a única parte com IA*: um detector de pessoas (MediaPipe, licença Apache 2.0) que roda no próprio aparelho,
@@ -51,8 +52,10 @@ baixado uma vez (~16 MB) e guardado para funcionar offline. Ele só gera a másc
 - *Pincel*: desfoca tudo e você pinta com "Manter nítido" a pessoa/objeto (ou "Desfocar" para o contrário).
   O pincel também refina o Círculo e a Faixa. "Mostrar máscara" exibe em vermelho onde está desfocando.
 
-**Outros**: segurar *Antes* (ou a tecla `\`) mostra o original; desfazer/refazer ilimitado; exportar em JPG, PNG ou WebP
-na resolução original; histograma ao vivo.
+**Exportar**: escolha Pequena (2048 px, arquivo leve para redes) ou Grande (resolução original, qualidade máxima).
+A foto exportada sai sem metadados: nada de EXIF, XMP ou C2PA, então nenhuma rede social marca a foto como "feita com IA".
+
+**Outros**: segurar *Antes* (ou a tecla `\`) mostra o original; desfazer/refazer ilimitado; exportar em JPG, PNG ou WebP; histograma ao vivo.
 
 ## Atalhos
 

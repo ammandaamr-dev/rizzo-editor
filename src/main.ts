@@ -6,6 +6,7 @@ import { analyze, sampleImage } from './color/auto';
 import { slider, type Slider } from './ui/slider';
 import { curveEditor, curveBytes } from './ui/curves';
 import { makeSample } from './sample';
+import { smartSelect } from './select';
 import { detectPeople, detectorLoaded } from './detect';
 import { SUN_PRESETS, applyPreset, cssColor, type Sun } from './color/sun';
 import {
@@ -844,7 +845,68 @@ $('clearPeople').onclick = () => {
   requestRender();
   toast('Pintura das pessoas apagada');
 };
+// Seleção inteligente sem IA: desenhe um retângulo em volta das pessoas
+let selectFor: 'sun' | 'blur' | null = null;
+let selRect: { x0: number; y0: number; x1: number; y1: number } | null = null;
 document.querySelectorAll<HTMLButtonElement>('.detect-btn').forEach((btn) => {
+  btn.onclick = () => {
+    if (!previewCanvas) return;
+    selectFor = btn.dataset.for as 'sun' | 'blur';
+    if (selectFor === 'blur' && !state.blur.enabled) {
+      state.blur.enabled = true;
+      syncUI();
+    }
+    app.classList.add('is-selecting');
+    drawOverlay();
+    toast('Arraste um retângulo em volta das pessoas');
+  };
+});
+function finishSelect(r: { x0: number; y0: number; x1: number; y1: number }) {
+  const which = selectFor!;
+  selectFor = null;
+  selRect = null;
+  app.classList.remove('is-selecting');
+  const rect: [number, number, number, number] = [
+    Math.max(0, Math.min(r.x0, r.x1) / disp.w),
+    Math.max(0, Math.min(r.y0, r.y1) / disp.h),
+    Math.min(1, Math.max(r.x0, r.x1) / disp.w),
+    Math.min(1, Math.max(r.y0, r.y1) / disp.h),
+  ];
+  drawOverlay();
+  if (rect[2] - rect[0] < 0.03 || rect[3] - rect[1] < 0.03) {
+    toast('Retângulo muito pequeno, tente de novo');
+    return;
+  }
+  toast('Separando as pessoas do fundo…');
+  setTimeout(() => {
+    const m = smartSelect(previewCanvas!, rect, maskS.width, maskS.height);
+    const sc = maskS.getContext('2d')!;
+    sc.globalCompositeOperation = 'source-over';
+    sc.clearRect(0, 0, maskS.width, maskS.height);
+    sc.drawImage(m, 0, 0);
+    const bc = maskB.getContext('2d')!;
+    bc.globalCompositeOperation = 'destination-out';
+    bc.drawImage(m, 0, 0);
+    bc.globalCompositeOperation = 'source-over';
+    maskVer++;
+    renderer.setMask(maskS, maskB);
+    if (which === 'sun') {
+      state.sun.behind = true;
+      sunTool = 'sharp';
+    } else {
+      state.blur.enabled = true;
+      state.blur.shape = 'all';
+      tool = 'sharp';
+    }
+    syncUI();
+    requestAnimationFrame(syncSegs);
+    commit();
+    setMaskTarget(0.9);
+    setTimeout(() => setMaskTarget(0), 1200);
+    toast('Pronto! Ajuste com o pincel se precisar.');
+  }, 30);
+}
+document.querySelectorAll<HTMLButtonElement>('.auto-btn').forEach((btn) => {
   btn.onclick = async () => {
     if (!previewCanvas) return;
     const label = btn.textContent;
@@ -971,8 +1033,19 @@ function drawOverlay() {
   }
   const sunMode = tab === 'sun' && state.sun.on;
   const blurMode = tab === 'blur' && state.blur.enabled;
-  overlay.style.cursor = brushActive() ? 'none' : sunMode ? 'crosshair' : blurMode ? 'move' : 'default';
-  overlay.style.pointerEvents = sunMode || blurMode ? 'auto' : 'none';
+  overlay.style.cursor = selectFor ? 'crosshair' : brushActive() ? 'none' : sunMode ? 'crosshair' : blurMode ? 'move' : 'default';
+  overlay.style.pointerEvents = selectFor || sunMode || blurMode ? 'auto' : 'none';
+  if (selRect) {
+    overlay.append(
+      svg('rect', {
+        class: 'sel-rect',
+        x: Math.min(selRect.x0, selRect.x1),
+        y: Math.min(selRect.y0, selRect.y1),
+        width: Math.abs(selRect.x1 - selRect.x0),
+        height: Math.abs(selRect.y1 - selRect.y0),
+      }),
+    );
+  }
 }
 
 function brushActive() {
@@ -1045,6 +1118,26 @@ overlay.addEventListener('pointerdown', (e) => {
   const handle = (e.target as Element).getAttribute?.('data-h');
   const g0 = geom();
   const b0 = { ...state.blur };
+
+  if (selectFor) {
+    selRect = { x0: start.x, y0: start.y, x1: start.x, y1: start.y };
+    const move = (ev: PointerEvent) => {
+      const pt = localPos(ev);
+      selRect!.x1 = pt.x;
+      selRect!.y1 = pt.y;
+      drawOverlay();
+    };
+    const up = () => {
+      overlay.removeEventListener('pointermove', move);
+      overlay.removeEventListener('pointerup', up);
+      overlay.removeEventListener('pointercancel', up);
+      if (selRect) finishSelect(selRect);
+    };
+    overlay.addEventListener('pointermove', move);
+    overlay.addEventListener('pointerup', up);
+    overlay.addEventListener('pointercancel', up);
+    return;
+  }
 
   if (tab === 'sun' && sunTool === 'move') {
     // toque/arraste define de onde vem o sol (pode ficar um pouco fora da foto)
@@ -1281,26 +1374,16 @@ window.addEventListener('drop', (e) => {
 // ———————————————————————————————— Exportar
 const pop = $('exportPop');
 let fmt = 'image/jpeg';
-let exportSize = 0;
-let quality = 92;
-const qualitySlider = slider({
-  label: 'Qualidade',
-  min: 50,
-  max: 100,
-  value: quality,
-  def: 92,
-  unit: '%',
-  onInput: (v) => (quality = v),
-});
-$('qualityBox').append(qualitySlider.el);
+let exportQ: 'small' | 'large' = 'large';
 setupSeg($('fmtSeg'), 'data-fmt', (v) => {
   fmt = v;
   paintSeg($('fmtSeg'), 'data-fmt', v);
-  qualitySlider.el.style.display = v === 'image/png' ? 'none' : '';
 });
-setupSeg($('sizeSeg'), 'data-size', (v) => {
-  exportSize = Number(v);
-  paintSeg($('sizeSeg'), 'data-size', v);
+$('sizeSeg').addEventListener('click', (e) => {
+  const b = (e.target as HTMLElement).closest('button');
+  if (!b) return;
+  exportQ = b.dataset.size as typeof exportQ;
+  $('sizeSeg').querySelectorAll('button').forEach((x) => x.classList.toggle('is-on', x === b));
 });
 
 function openPop() {
@@ -1311,7 +1394,6 @@ function openPop() {
   pop.style.right = `${window.innerWidth - r.right}px`;
   requestAnimationFrame(() => {
     paintSeg($('fmtSeg'), 'data-fmt', fmt);
-    paintSeg($('sizeSeg'), 'data-size', String(exportSize));
   });
 }
 function closePop() {
@@ -1341,7 +1423,7 @@ $('doExport').onclick = async () => {
     const c = document.createElement('canvas');
     const ex = new Renderer(c, true);
     // no celular a memória é menor: limita a 4096 px para não travar
-    const lim = Math.min(ex.maxTextureSize, isMobile() ? 4096 : 8192, exportSize || Infinity);
+    const lim = Math.min(ex.maxTextureSize, isMobile() ? 4096 : 8192, exportQ === 'small' ? 2048 : Infinity);
     const s = Math.min(1, lim / Math.max(origW, origH));
     const w = Math.round(origW * s), h = Math.round(origH * s);
     let src: TexImageSource = original;
@@ -1359,7 +1441,7 @@ $('doExport').onclick = async () => {
     ex.setLut(getLut(state.filter));
     ex.setMask(maskS, maskB);
     ex.render(state);
-    const blob: Blob | null = await new Promise((r) => c.toBlob(r, fmt, quality / 100));
+    const blob: Blob | null = await new Promise((r) => c.toBlob(r, fmt, exportQ === 'small' ? 0.82 : 0.97));
     ex.dispose();
     if (!blob) throw new Error('falha ao gerar o arquivo');
     const ext = fmt === 'image/png' ? 'png' : fmt === 'image/webp' ? 'webp' : 'jpg';

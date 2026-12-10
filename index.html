@@ -137,8 +137,11 @@
                 <input type="checkbox" class="switch" id="sunBehind" />
               </label>
               <div class="behind-body">
-                <button class="primary-btn wide detect-btn" data-for="sun">Detectar pessoas automaticamente</button>
-                <p class="hint detect-note">Usa um detector que roda no seu aparelho (a foto não sai dele). Depois ajuste com o pincel.</p>
+                <div class="row-actions" style="margin-top:0">
+                  <button class="primary-btn auto-btn" data-for="sun">Detectar automático</button>
+                  <button class="ghost-btn detect-btn" data-for="sun">Selecionar com retângulo</button>
+                </div>
+                <p class="hint detect-note">Automático: um detector roda no seu aparelho e não marca a foto como IA. Retângulo: separa pela cor e contorno. Depois ajuste com o pincel.</p>
                 <div class="seg seg-sm" id="sunToolSeg">
                   <button data-tool="move" class="is-on">Mover sol</button>
                   <button data-tool="sharp">Pintar pessoas</button>
@@ -180,7 +183,10 @@
               <label class="check-row"><input type="checkbox" id="blurInvert" /> Inverter (desfocar o centro)</label>
 
               <div class="group-title">Pincel</div>
-              <button class="ghost-btn wide-ghost detect-btn" data-for="blur">Detectar pessoas e desfocar o resto</button>
+              <div class="row-actions" style="margin:0 0 10px">
+                <button class="ghost-btn auto-btn" data-for="blur">Detectar pessoas</button>
+                <button class="ghost-btn detect-btn" data-for="blur">Selecionar com retângulo</button>
+              </div>
               <div class="seg seg-sm" id="toolSeg">
                 <button data-tool="move" class="is-on">Mover foco</button>
                 <button data-tool="sharp">Manter nítido</button>
@@ -207,14 +213,11 @@
         <button data-fmt="image/webp">WebP</button>
         <span class="seg-pill"></span>
       </div>
-      <div class="group-title">Tamanho</div>
-      <div class="seg seg-sm" id="sizeSeg">
-        <button data-size="0" class="is-on">Original</button>
-        <button data-size="2048">2048 px</button>
-        <button data-size="1080">1080 px</button>
-        <span class="seg-pill"></span>
+      <div class="group-title">Qualidade</div>
+      <div class="q-cards" id="sizeSeg">
+        <button data-size="small"><strong>Pequena</strong><small>2048 px · arquivo leve, ideal para redes e WhatsApp</small></button>
+        <button data-size="large" class="is-on"><strong>Grande</strong><small>Tamanho original · qualidade máxima, para imprimir</small></button>
       </div>
-      <div id="qualityBox"></div>
       <button class="primary-btn wide" id="doExport">Baixar</button>
     </div>
 

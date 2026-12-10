@@ -624,6 +624,53 @@ svg {
   margin: 6px 0 12px;
 }
 
+.overlay .sel-rect {
+  fill: oklch(0.8 0.12 68 / 0.08);
+  stroke: var(--accent);
+  stroke-width: 1.5;
+  stroke-dasharray: 6 4;
+}
+.app.is-selecting .frame {
+  outline: 2px solid var(--accent);
+  outline-offset: 3px;
+}
+
+.q-cards {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+}
+.q-cards button {
+  text-align: left;
+  padding: 10px 12px;
+  border-radius: var(--r-md);
+  background: var(--stage);
+  box-shadow: inset 0 0 0 1px var(--line-soft);
+  transition:
+    box-shadow 160ms ease,
+    transform 160ms var(--ease-out);
+}
+.q-cards button:active {
+  transform: scale(0.97);
+}
+.q-cards button.is-on {
+  box-shadow: inset 0 0 0 2px var(--accent);
+}
+.q-cards strong {
+  display: block;
+  font-weight: 600;
+  margin-bottom: 2px;
+}
+.q-cards small {
+  color: var(--faint);
+  font-size: 11.5px;
+  line-height: 1.35;
+}
+.auto-btn.is-busy {
+  opacity: 0.7;
+  pointer-events: none;
+}
+
 /* Filtros */
 .groups {
   display: flex;
@@ -737,7 +784,8 @@ svg {
   gap: 8px;
   margin-top: 10px;
 }
-.row-actions .ghost-btn {
+.row-actions .ghost-btn,
+.row-actions .primary-btn {
   flex: 1;
 }
 
@@ -1279,4 +1327,15 @@ svg {
   .overlay .handle:hover {
     r: 11;
   }
+}
+
+.auto-btn,
+.detect-btn {
+  height: auto !important;
+  min-height: 38px;
+  padding: 6px 10px !important;
+  line-height: 1.2;
+}
+.q-cards {
+  align-items: stretch;
 }
