@@ -14,6 +14,7 @@ type Prog = { p: WebGLProgram; u: Record<string, WebGLUniformLocation | null> };
 
 export interface RenderOpts {
   showMask?: number;
+  showPeople?: number;
   original?: boolean;
 }
 
@@ -315,6 +316,8 @@ export class Renderer {
       gl.uniform1f(u.uShowMask, opts.showMask ?? 0);
       const sn = s.sun;
       gl.uniform1i(u.uSunOn, sn.on ? 1 : 0);
+      gl.uniform1i(u.uBehind, sn.behind ? 1 : 0);
+      gl.uniform1f(u.uShowPeople, opts.showPeople ?? 0);
       gl.uniform2f(u.uSunPos, sn.x, sn.y);
       gl.uniform3fv(u.uSunCol, sunColor(sn.warmth, sn.rose));
       gl.uniform1f(u.uSunAmt, (sn.amount / 100) * 1.3);

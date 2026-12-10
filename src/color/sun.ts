@@ -19,6 +19,7 @@ export interface Sun {
   haze: number; // névoa dourada
   flare: number; // reflexo de lente
   streak: number; // risco de lente (cinema)
+  behind: boolean; // luz atrás das pessoas pintadas
 }
 
 export const SUN_OFF: Sun = {
@@ -38,6 +39,7 @@ export const SUN_OFF: Sun = {
   haze: 20,
   flare: 0,
   streak: 0,
+  behind: false,
 };
 
 type P = Partial<Sun> & { name: string; hint: string };

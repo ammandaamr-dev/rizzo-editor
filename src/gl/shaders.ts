@@ -138,7 +138,8 @@ uniform vec2 uCenter;
 uniform vec2 uSize; // dimensões em pixels
 uniform float uRadius, uFeather, uAngle;
 uniform float uVignette, uGrain, uGrainScale, uShowMask;
-uniform bool uSunOn;
+uniform bool uSunOn, uBehind;
+uniform float uShowPeople;
 uniform vec2 uSunPos;
 uniform vec3 uSunCol;
 uniform float uSunAmt, uSpread, uGlow, uRays, uWash, uRim, uShadow, uHaze, uFlare, uStreak;
@@ -223,6 +224,28 @@ vec3 sunLight(vec3 c, vec2 p) {
     + uStreak * streak * 0.9
     + uGlow * pow(lit, 2.0) * (glow * 0.6 + wash * 0.25)); // altas-luzes "florescem" perto do sol
   light += uSunCol * uHaze * 0.26 * (0.25 + 0.75 * glow) * (1.0 - L * 0.6);
+
+  // Luz atrás das pessoas: onde a pessoa foi pintada a luz é bloqueada,
+  // e a borda de dentro da pintura ganha um contorno de luz (luz "abraçando").
+  if (uBehind && uHasMask) {
+    float m = texture(uMaskS, vUv).a;
+    float ring = 0.0;
+    for (int i = 0; i < 8; i++) {
+      float a = float(i) * 0.785398;
+      ring += texture(uMaskS, vUv + vec2(cos(a), sin(a)) * 0.028 / asp).a;
+    }
+    // direção da borda: só o lado da pessoa virado para o sol recebe o contorno
+    vec2 e = 0.01 / asp;
+    vec2 g = vec2(texture(uMaskS, vUv + vec2(e.x, 0.0)).a - texture(uMaskS, vUv - vec2(e.x, 0.0)).a,
+                  texture(uMaskS, vUv - vec2(0.0, e.y)).a - texture(uMaskS, vUv + vec2(0.0, e.y)).a);
+    float facing = length(g) > 0.02 ? smoothstep(-0.3, 0.7, dot(normalize(-g * vec2(1.0, 1.0)), normalize(-d + 1e-5))) : 0.5;
+    float wrapL = m * clamp(1.0 - ring / 8.0, 0.0, 1.0);
+    // reflexos de lente continuam por cima (acontecem na lente, não na cena)
+    vec3 lens = uSunCol * (uFlare * ghosts * 0.22 + uStreak * streak * 0.9);
+    light = (light - lens) * (1.0 - m * 0.88) + lens;
+    float wrapAmt = smoothstep(0.0, 0.55, wrapL) * facing * near * (0.3 + 0.7 * uRim) * (0.45 + 0.55 * lit);
+    light += uSunCol * wrapAmt * 0.75;
+  }
   light *= uSunAmt;
   c = 1.0 - (1.0 - c) * (1.0 - clamp(light, 0.0, 1.0)); // modo "tela": soma luz sem estourar
   // devolve um pouco de contraste para a luz não "lavar" a foto
@@ -273,6 +296,10 @@ void main() {
     float n = (hash(g) + hash(g + 17.31) - 1.0);
     float L = dot(c, LUMA);
     c += n * uGrain * 0.16 * (1.0 - pow(abs(L - 0.5) * 2.0, 2.0) * 0.6);
+  }
+
+  if (uShowPeople > 0.0 && uHasMask) {
+    c = mix(c, vec3(0.35, 0.75, 1.0), texture(uMaskS, vUv).a * 0.45 * uShowPeople);
   }
 
   if (uShowMask > 0.0 && uBlurOn) {

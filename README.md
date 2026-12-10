@@ -39,6 +39,12 @@ pôr do sol, sol no cabelo, cinema dourado…). Sem IA: a luz pousa nas áreas c
 virados para o sol ganham brilho e o lado oposto recebe sombras quentes. Toque/arraste na foto para mudar de onde vem o sol;
 ajuste intensidade, calor, rosado, tamanho, raios, névoa, reflexo de lente e mais.
 
+**Luz atrás das pessoas** (aba Sol): o botão "Detectar pessoas automaticamente" acha as pessoas e a luz passa
+por trás delas, contornando cabelo e ombros do lado do sol. Ajuste com o pincel (Pintar pessoas / Apagar).
+O mesmo botão existe no Desfoque, para desfocar só o fundo.
+*Esta é a única parte com IA*: um detector de pessoas (MediaPipe, licença Apache 2.0) que roda no próprio aparelho,
+baixado uma vez (~16 MB) e guardado para funcionar offline. Ele só gera a máscara; a edição continua sem IA.
+
 **Desfoque de fundo** (aba Desfoque), com intensidade ajustável:
 - *Círculo*: foco circular, arraste para posicionar; ajuste tamanho e suavidade da transição.
 - *Faixa*: efeito miniatura (tilt-shift), com ângulo.

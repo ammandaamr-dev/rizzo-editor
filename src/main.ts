@@ -6,6 +6,7 @@ import { analyze, sampleImage } from './color/auto';
 import { slider, type Slider } from './ui/slider';
 import { curveEditor, curveBytes } from './ui/curves';
 import { makeSample } from './sample';
+import { detectPeople, detectorLoaded } from './detect';
 import { SUN_PRESETS, applyPreset, cssColor, type Sun } from './color/sun';
 import {
   History,
@@ -46,6 +47,7 @@ let autoStats: { lo: [number, number, number]; hi: [number, number, number] } | 
 let comparing = false;
 let tab: 'filters' | 'adjust' | 'sun' | 'blur' = 'filters';
 let tool: 'move' | 'sharp' | 'blur' = 'move';
+let sunTool: 'move' | 'sharp' | 'erase' = 'move';
 let brushSize = 90;
 let brushHard = 40;
 let showMaskPinned = false;
@@ -113,7 +115,11 @@ function requestRender() {
   if (raf || !previewCanvas) return;
   raf = requestAnimationFrame(() => {
     raf = 0;
-    renderer.render(state, { original: comparing, showMask: maskAlpha });
+    renderer.render(state, {
+      original: comparing,
+      showMask: tab === 'blur' ? maskAlpha : 0,
+      showPeople: tab === 'sun' ? maskAlpha : 0,
+    });
     scheduleHistogram();
   });
 }
@@ -626,6 +632,7 @@ const brushSizeSlider = slider({
   unit: ' px',
   onInput: (v) => {
     brushSize = v;
+    sunBrushSlider?.set(v);
     drawOverlay();
   },
 });
@@ -753,7 +760,7 @@ function markSun() {
 function pickSun(id: string) {
   if (!previewCanvas) return;
   if (state.sun.on && state.sun.preset === id) return;
-  state.sun = applyPreset(id);
+  state.sun = { ...applyPreset(id), behind: state.sun.behind };
   syncUI(true);
   commit();
   requestRender();
@@ -802,10 +809,86 @@ $('sunBtn').onclick = () => {
   if (!state.sun.on) setSunOn(true);
   setTab('sun');
 };
+$<HTMLInputElement>('sunBehind').onchange = (e) => {
+  state.sun.behind = (e.target as HTMLInputElement).checked;
+  if (state.sun.behind) sunTool = 'sharp';
+  syncUI();
+  requestAnimationFrame(() => paintSeg($('sunToolSeg'), 'data-tool', sunTool));
+  commit();
+  requestRender();
+  if (state.sun.behind) toast('Agora pinte por cima das pessoas');
+};
+setupSeg($('sunToolSeg'), 'data-tool', (v) => {
+  sunTool = v as typeof sunTool;
+  syncUI();
+});
+const sunBrushSlider = slider({
+  label: 'Tamanho do pincel',
+  min: 10,
+  max: 400,
+  value: brushSize,
+  def: 90,
+  unit: ' px',
+  onInput: (v) => {
+    brushSize = v;
+    brushSizeSlider.set(v);
+    drawOverlay();
+  },
+});
+$('sunBrush').append(sunBrushSlider.el);
+$('clearPeople').onclick = () => {
+  maskS.getContext('2d')!.clearRect(0, 0, maskS.width, maskS.height);
+  maskVer++;
+  renderer.setMask(maskS, maskB);
+  commit();
+  requestRender();
+  toast('Pintura das pessoas apagada');
+};
+document.querySelectorAll<HTMLButtonElement>('.detect-btn').forEach((btn) => {
+  btn.onclick = async () => {
+    if (!previewCanvas) return;
+    const label = btn.textContent;
+    btn.classList.add('is-busy');
+    btn.textContent = detectorLoaded() ? 'Detectando…' : 'Preparando o detector (só na 1ª vez)…';
+    try {
+      const m = await detectPeople(previewCanvas, maskS.width, maskS.height);
+      const sc = maskS.getContext('2d')!;
+      sc.globalCompositeOperation = 'source-over';
+      sc.clearRect(0, 0, maskS.width, maskS.height);
+      sc.drawImage(m, 0, 0);
+      const bc = maskB.getContext('2d')!;
+      bc.globalCompositeOperation = 'destination-out';
+      bc.drawImage(m, 0, 0);
+      bc.globalCompositeOperation = 'source-over';
+      maskVer++;
+      renderer.setMask(maskS, maskB);
+      if (btn.dataset.for === 'sun') {
+        state.sun.behind = true;
+        sunTool = 'move';
+      } else {
+        state.blur.enabled = true;
+        state.blur.shape = 'all';
+        tool = 'sharp';
+      }
+      syncUI();
+      requestAnimationFrame(syncSegs);
+      commit();
+      setMaskTarget(0.9);
+      setTimeout(() => setMaskTarget(0), 900);
+      toast('Pessoas detectadas. Use o pincel para ajustar.');
+    } catch (err) {
+      console.error(err);
+      toast('Não consegui carregar o detector. Use o pincel.');
+    } finally {
+      btn.classList.remove('is-busy');
+      btn.textContent = label;
+    }
+  };
+});
 $('sunReset').onclick = () => {
   if (!state.sun.preset) return;
   const { x, y } = state.sun;
-  state.sun = { ...applyPreset(state.sun.preset), x, y };
+  state.sun = { ...applyPreset(state.sun.preset), x, y, behind: state.sun.behind };
   syncUI(true);
   commit();
   requestRender();
@@ -879,7 +962,7 @@ function drawOverlay() {
     sg.append(svg('circle', { class: 'sun-core', cx: sx, cy: sy, r: 8 }));
     overlay.append(sg);
   }
-  if (cursorPos && tool !== 'move' && tab === 'blur' && state.blur.enabled) {
+  if (cursorPos && brushActive()) {
     const rr = brushSize / 2;
     overlay.append(
       svg('circle', { class: 'brush', cx: cursorPos.x, cy: cursorPos.y, r: rr }),
@@ -888,8 +971,14 @@ function drawOverlay() {
   }
   const sunMode = tab === 'sun' && state.sun.on;
   const blurMode = tab === 'blur' && state.blur.enabled;
-  overlay.style.cursor = sunMode ? 'crosshair' : blurMode ? (tool === 'move' ? 'move' : 'none') : 'default';
+  overlay.style.cursor = brushActive() ? 'none' : sunMode ? 'crosshair' : blurMode ? 'move' : 'default';
   overlay.style.pointerEvents = sunMode || blurMode ? 'auto' : 'none';
+}
+
+function brushActive() {
+  if (tab === 'blur') return state.blur.enabled && tool !== 'move';
+  if (tab === 'sun') return state.sun.on && state.sun.behind && sunTool !== 'move';
+  return false;
 }
 
 function localPos(e: PointerEvent) {
@@ -901,8 +990,23 @@ function dab(x: number, y: number) {
   const s = maskS.width / disp.w;
   const rad = (brushSize / 2) * s;
   const px = x * s, py = y * s;
-  const paint = tool === 'sharp' ? maskS : maskB;
-  const erase = tool === 'sharp' ? maskB : maskS;
+  const mode = tab === 'sun' ? sunTool : tool;
+  if (mode === 'erase') {
+    const ec = maskS.getContext('2d')!;
+    ec.globalCompositeOperation = 'destination-out';
+    const gr = ec.createRadialGradient(px, py, rad * (brushHard / 100) * 0.98, px, py, rad);
+    gr.addColorStop(0, 'rgba(0,0,0,0.6)');
+    gr.addColorStop(1, 'rgba(0,0,0,0)');
+    ec.fillStyle = gr;
+    ec.beginPath();
+    ec.arc(px, py, rad, 0, Math.PI * 2);
+    ec.fill();
+    ec.globalCompositeOperation = 'source-over';
+    maskDirty = true;
+    return;
+  }
+  const paint = mode === 'sharp' ? maskS : maskB;
+  const erase = mode === 'sharp' ? maskB : maskS;
   const mk = (ctx: CanvasRenderingContext2D) => {
     const gr = ctx.createRadialGradient(px, py, rad * (brushHard / 100) * 0.98, px, py, rad);
     gr.addColorStop(0, 'rgba(255,255,255,0.55)');
@@ -942,7 +1046,7 @@ overlay.addEventListener('pointerdown', (e) => {
   const g0 = geom();
   const b0 = { ...state.blur };
 
-  if (tab === 'sun') {
+  if (tab === 'sun' && sunTool === 'move') {
     // toque/arraste define de onde vem o sol (pode ficar um pouco fora da foto)
     const place = (pt: { x: number; y: number }) => {
       state.sun.x = Math.min(1.25, Math.max(-0.25, pt.x / disp.w));
@@ -964,7 +1068,7 @@ overlay.addEventListener('pointerdown', (e) => {
     return;
   }
 
-  if (tool === 'move') {
+  if (tab === 'blur' && tool === 'move') {
     setMaskTarget(0.85);
     const move = (ev: PointerEvent) => {
       const p = localPos(ev);
@@ -1032,7 +1136,7 @@ overlay.addEventListener('pointerdown', (e) => {
 });
 overlay.addEventListener('pointermove', (e) => {
   cursorPos = localPos(e);
-  if (tool !== 'move') drawOverlay();
+  if (brushActive()) drawOverlay();
 });
 overlay.addEventListener('pointerleave', () => {
   cursorPos = null;
@@ -1061,6 +1165,9 @@ function syncUI(animate = false) {
   markActiveTile();
   for (const k in sunSliders) sunSliders[k as keyof Sun]!.set(state.sun[k as keyof Sun] as number, animate);
   $<HTMLInputElement>('sunOn').checked = state.sun.on;
+  $<HTMLInputElement>('sunBehind').checked = state.sun.behind;
+  app.dataset.behind = state.sun.behind ? 'on' : 'off';
+  paintSeg($('sunToolSeg'), 'data-tool', sunTool);
   $('sunBtn').setAttribute('aria-pressed', String(state.sun.on));
   app.dataset.sun = state.sun.on ? 'on' : 'off';
   markSun();
@@ -1090,6 +1197,7 @@ function setTab(t: typeof tab) {
   drawOverlay();
 }
 function syncSegs() {
+  paintSeg($('sunToolSeg'), 'data-tool', sunTool);
   paintSeg($('shapeSeg'), 'data-shape', state.blur.shape);
   paintSeg($('toolSeg'), 'data-tool', tool);
 }

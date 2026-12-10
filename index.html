@@ -129,6 +129,28 @@
             <div class="group-title">Luzes naturais</div>
             <div class="sun-grid" id="sunGrid"></div>
             <div class="sun-body">
+              <label class="switch-row">
+                <span>
+                  <strong>Luz atrás das pessoas</strong>
+                  <small>A luz passa por trás das pessoas e contorna o corpo e o cabelo</small>
+                </span>
+                <input type="checkbox" class="switch" id="sunBehind" />
+              </label>
+              <div class="behind-body">
+                <button class="primary-btn wide detect-btn" data-for="sun">Detectar pessoas automaticamente</button>
+                <p class="hint detect-note">Usa um detector que roda no seu aparelho (a foto não sai dele). Depois ajuste com o pincel.</p>
+                <div class="seg seg-sm" id="sunToolSeg">
+                  <button data-tool="move" class="is-on">Mover sol</button>
+                  <button data-tool="sharp">Pintar pessoas</button>
+                  <button data-tool="erase">Apagar</button>
+                  <span class="seg-pill"></span>
+                </div>
+                <div id="sunBrush"></div>
+                <div class="row-actions">
+                  <span class="hint" style="min-height:0;margin:0">Dica: pinte com folga por cima de cabelo e roupa.</span>
+                  <button class="link-btn" id="clearPeople">Limpar</button>
+                </div>
+              </div>
               <div class="group-title">Luz</div>
               <div id="sunMain"></div>
               <div class="group-title">Efeitos de luz</div>
@@ -158,6 +180,7 @@
               <label class="check-row"><input type="checkbox" id="blurInvert" /> Inverter (desfocar o centro)</label>
 
               <div class="group-title">Pincel</div>
+              <button class="ghost-btn wide-ghost detect-btn" data-for="blur">Detectar pessoas e desfocar o resto</button>
               <div class="seg seg-sm" id="toolSeg">
                 <button data-tool="move" class="is-on">Mover foco</button>
                 <button data-tool="sharp">Manter nítido</button>
