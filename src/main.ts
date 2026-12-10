@@ -1,0 +1,1204 @@
+import './style.css';
+import { Renderer } from './gl/renderer';
+import { FILTERS, GROUPS, type FilterDef } from './color/filters';
+import { buildLut, parseCube, sampleLut, type Lut } from './color/lut';
+import { analyze, sampleImage } from './color/auto';
+import { slider, type Slider } from './ui/slider';
+import { curveEditor, curveBytes } from './ui/curves';
+import { makeSample } from './sample';
+import {
+  History,
+  clone,
+  defaultState,
+  DEFAULT_ADJUST,
+  type AdjustKey,
+  type BlurShape,
+  type EditState,
+} from './state';
+
+// ———————————————————————————————— DOM
+const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
+const app = document.querySelector('.app') as HTMLElement;
+const view = $<HTMLCanvasElement>('view');
+const frame = $('frame');
+const overlay = $('overlay') as unknown as SVGSVGElement;
+const stage = $('stage');
+const toastEl = $('toast');
+
+// ———————————————————————————————— Estado
+let state: EditState = defaultState();
+const history = new History();
+let renderer: Renderer;
+try {
+  renderer = new Renderer(view);
+} catch (e) {
+  document.body.innerHTML = `<p style="padding:40px;font-family:system-ui;color:#eee">${(e as Error).message}</p>`;
+  throw e;
+}
+
+let original: ImageBitmap | HTMLCanvasElement | null = null;
+let origW = 0;
+let origH = 0;
+let fileName = 'foto';
+let previewCanvas: HTMLCanvasElement | null = null;
+let autoStats: { lo: [number, number, number]; hi: [number, number, number] } | null = null;
+let comparing = false;
+let tab: 'filters' | 'adjust' | 'blur' = 'filters';
+let tool: 'move' | 'sharp' | 'blur' = 'move';
+let brushSize = 90;
+let brushHard = 40;
+let showMaskPinned = false;
+let maskAlpha = 0;
+let maskTarget = 0;
+let disp = { w: 1, h: 1 };
+
+// Máscaras do pincel
+const maskS = document.createElement('canvas');
+const maskB = document.createElement('canvas');
+let maskVer = 0;
+let maskDirty = false;
+let lastMaskSnap: { ver: number; s: ImageData; b: ImageData } | null = null;
+
+// Filtros extras (LUT importada, presets salvos)
+interface CustomLut {
+  id: string;
+  name: string;
+  size: number;
+  data: number[];
+}
+interface Preset {
+  id: string;
+  name: string;
+  data: Pick<EditState, 'adjust' | 'curves' | 'filter' | 'intensity'>;
+}
+const lutCache = new Map<string, Lut>();
+let customLuts: CustomLut[] = load('rizzo.luts', []);
+let presets: Preset[] = load('rizzo.presets', []);
+
+function load<T>(k: string, d: T): T {
+  try {
+    return JSON.parse(localStorage.getItem(k) || '') ?? d;
+  } catch {
+    return d;
+  }
+}
+function save(k: string, v: unknown) {
+  try {
+    localStorage.setItem(k, JSON.stringify(v));
+    return true;
+  } catch {
+    toast('Sem espaço para salvar no navegador');
+    return false;
+  }
+}
+
+function getLut(id: string | null): Lut | null {
+  if (!id) return null;
+  if (lutCache.has(id)) return lutCache.get(id)!;
+  const f = FILTERS.find((x) => x.id === id);
+  let lut: Lut | null = null;
+  if (f) lut = buildLut(f.recipe);
+  const c = customLuts.find((x) => x.id === id);
+  if (c) lut = { size: c.size, data: new Float32Array(c.data) };
+  if (lut) lutCache.set(id, lut);
+  return lut;
+}
+
+const isMobile = () => window.matchMedia('(max-width: 820px), (pointer: coarse)').matches;
+
+// ———————————————————————————————— Render
+let raf = 0;
+function requestRender() {
+  if (raf || !previewCanvas) return;
+  raf = requestAnimationFrame(() => {
+    raf = 0;
+    renderer.render(state, { original: comparing, showMask: maskAlpha });
+    scheduleHistogram();
+  });
+}
+
+// Animação da sobreposição da máscara (aparece ao mexer no desfoque)
+let maskRaf = 0;
+function setMaskTarget(v: number) {
+  maskTarget = showMaskPinned ? 1 : v;
+  if (maskRaf) return;
+  let last = performance.now();
+  const step = (now: number) => {
+    const dt = Math.min(64, now - last);
+    last = now;
+    const k = 1 - Math.exp(-dt / 70);
+    maskAlpha += (maskTarget - maskAlpha) * k;
+    if (Math.abs(maskTarget - maskAlpha) < 0.01) {
+      maskAlpha = maskTarget;
+      maskRaf = 0;
+    } else maskRaf = requestAnimationFrame(step);
+    requestRender();
+  };
+  maskRaf = requestAnimationFrame(step);
+}
+
+let histTimer = 0;
+function scheduleHistogram() {
+  clearTimeout(histTimer);
+  histTimer = window.setTimeout(drawHistogram, 90);
+}
+const histCanvas = $<HTMLCanvasElement>('histo');
+function drawHistogram() {
+  if (!previewCanvas) return;
+  const h = renderer.histogram(comparing ? { ...defaultState() } : state);
+  requestRender(); // o histograma usa o mesmo pipeline; redesenha a tela
+  const dpr = window.devicePixelRatio || 1;
+  const W = histCanvas.clientWidth, H = histCanvas.clientHeight;
+  histCanvas.width = W * dpr;
+  histCanvas.height = H * dpr;
+  const x = histCanvas.getContext('2d')!;
+  x.scale(dpr, dpr);
+  x.clearRect(0, 0, W, H);
+  let max = 1;
+  for (const ch of [h.r, h.g, h.b]) for (let i = 3; i < 253; i++) max = Math.max(max, ch[i]);
+  x.globalCompositeOperation = 'lighter';
+  const cols = ['oklch(0.62 0.2 25 / 0.75)', 'oklch(0.7 0.17 145 / 0.7)', 'oklch(0.6 0.16 255 / 0.8)'];
+  [h.r, h.g, h.b].forEach((ch, k) => {
+    x.fillStyle = cols[k];
+    x.beginPath();
+    x.moveTo(0, H);
+    for (let i = 0; i < 256; i++) {
+      const v = (ch[Math.max(0, i - 1)] + ch[i] * 2 + ch[Math.min(255, i + 1)]) / 4;
+      x.lineTo((i / 255) * W, H - Math.min(1, Math.sqrt(v / max)) * (H - 6));
+    }
+    x.lineTo(W, H);
+    x.fill();
+  });
+  curves.setHistogram(h.l);
+}
+
+// ———————————————————————————————— Histórico
+function snapshot() {
+  if (!lastMaskSnap || lastMaskSnap.ver !== maskVer) {
+    lastMaskSnap = {
+      ver: maskVer,
+      s: maskS.getContext('2d')!.getImageData(0, 0, maskS.width, maskS.height),
+      b: maskB.getContext('2d')!.getImageData(0, 0, maskB.width, maskB.height),
+    };
+  }
+  return { state: clone(state), mask: lastMaskSnap as unknown as ImageData };
+}
+function commit() {
+  history.push(snapshot());
+  updateHistoryButtons();
+}
+function restore(s: { state: EditState; mask: ImageData | null }) {
+  const prevFilter = state.filter;
+  state = clone(s.state);
+  const m = s.mask as unknown as { ver: number; s: ImageData; b: ImageData } | null;
+  if (m) {
+    maskS.getContext('2d')!.putImageData(m.s, 0, 0);
+    maskB.getContext('2d')!.putImageData(m.b, 0, 0);
+    maskVer = m.ver;
+    lastMaskSnap = m;
+    renderer.setMask(maskS, maskB);
+  }
+  if (prevFilter !== state.filter) renderer.setLut(getLut(state.filter));
+  renderer.setCurves(curveBytes(state.curves));
+  syncUI(true);
+  requestRender();
+  updateHistoryButtons();
+}
+function updateHistoryButtons() {
+  $<HTMLButtonElement>('undo').disabled = !history.canUndo;
+  $<HTMLButtonElement>('redo').disabled = !history.canRedo;
+}
+
+// ———————————————————————————————— Abrir imagem
+async function openFile(file: File) {
+  if (!file.type.startsWith('image/')) {
+    toast('Esse arquivo não é uma imagem');
+    return;
+  }
+  try {
+    const bmp = await createImageBitmap(file, { imageOrientation: 'from-image' } as ImageBitmapOptions);
+    fileName = file.name.replace(/\.[^.]+$/, '') || 'foto';
+    setImage(bmp, bmp.width, bmp.height);
+  } catch {
+    toast('Não consegui abrir essa imagem (HEIC não é suportado pelo navegador)');
+  }
+}
+
+function setImage(src: ImageBitmap | HTMLCanvasElement, w: number, h: number) {
+  original = src;
+  origW = w;
+  origH = h;
+  const max = Math.min(2048, renderer.maxTextureSize);
+  const s = Math.min(1, max / Math.max(w, h));
+  previewCanvas = document.createElement('canvas');
+  previewCanvas.width = Math.round(w * s);
+  previewCanvas.height = Math.round(h * s);
+  const pctx = previewCanvas.getContext('2d')!;
+  pctx.imageSmoothingQuality = 'high';
+  pctx.drawImage(src, 0, 0, previewCanvas.width, previewCanvas.height);
+  renderer.setImage(previewCanvas, previewCanvas.width, previewCanvas.height);
+
+  // máscaras
+  const ms = Math.min(1, 1024 / Math.max(w, h));
+  for (const c of [maskS, maskB]) {
+    c.width = Math.max(1, Math.round(w * ms));
+    c.height = Math.max(1, Math.round(h * ms));
+    c.getContext('2d')!.clearRect(0, 0, c.width, c.height);
+  }
+  maskVer++;
+  renderer.setMask(maskS, maskB);
+
+  autoStats = analyze(sampleImage(previewCanvas, previewCanvas.width, previewCanvas.height).data);
+  state = defaultState();
+  renderer.setLut(null);
+  renderer.setCurves(curveBytes(state.curves));
+  history.reset(snapshot());
+  updateHistoryButtons();
+
+  app.dataset.state = 'ready';
+  $('empty').hidden = true;
+  $('viewport').hidden = false;
+  frame.style.animation = 'none';
+  void frame.offsetWidth;
+  frame.style.animation = '';
+  for (const id of ['compare', 'auto', 'reset', 'export']) $<HTMLButtonElement>(id).disabled = false;
+  fit();
+  buildThumbBase();
+  syncUI();
+  requestRender();
+}
+
+function fit() {
+  if (!previewCanvas) return;
+  const r = stage.getBoundingClientRect();
+  const pad = isMobile() ? 12 : 40;
+  const s = Math.min((r.width - pad * 2) / previewCanvas.width, (r.height - pad * 2) / previewCanvas.height);
+  disp = { w: Math.max(1, Math.floor(previewCanvas.width * s)), h: Math.max(1, Math.floor(previewCanvas.height * s)) };
+  frame.style.width = `${disp.w}px`;
+  frame.style.height = `${disp.h}px`;
+  overlay.setAttribute('viewBox', `0 0 ${disp.w} ${disp.h}`);
+  drawOverlay();
+}
+new ResizeObserver(fit).observe(stage);
+
+// ———————————————————————————————— Miniaturas dos filtros
+let thumbBase: ImageData | null = null;
+const thumbCanvases = new Map<string, HTMLCanvasElement>();
+let thumbQueue: string[] = [];
+
+function buildThumbBase() {
+  if (!previewCanvas) return;
+  const S = 120;
+  const c = document.createElement('canvas');
+  c.width = c.height = S;
+  const x = c.getContext('2d', { willReadFrequently: true })!;
+  const w = previewCanvas.width, h = previewCanvas.height;
+  const side = Math.min(w, h);
+  x.drawImage(previewCanvas, (w - side) / 2, (h - side) / 2, side, side, 0, 0, S, S);
+  thumbBase = x.getImageData(0, 0, S, S);
+  thumbQueue = [...thumbCanvases.keys()];
+  pumpThumbs();
+}
+
+function pumpThumbs() {
+  if (!thumbBase || !thumbQueue.length) return;
+  const t0 = performance.now();
+  while (thumbQueue.length && performance.now() - t0 < 12) {
+    const id = thumbQueue.shift()!;
+    renderThumb(id);
+  }
+  if (thumbQueue.length) requestAnimationFrame(pumpThumbs);
+}
+
+function renderThumb(id: string) {
+  const c = thumbCanvases.get(id);
+  if (!c || !thumbBase) return;
+  c.width = c.height = thumbBase.width;
+  const preset = presets.find((p) => p.id === id);
+  const lut = getLut(preset ? preset.data.filter : id === 'none' ? null : id);
+  const amt = preset ? preset.data.intensity / 100 : 1;
+  const src = thumbBase.data;
+  const out = new ImageData(thumbBase.width, thumbBase.height);
+  const d = out.data;
+  for (let i = 0; i < src.length; i += 4) {
+    let r = src[i] / 255, g = src[i + 1] / 255, b = src[i + 2] / 255;
+    if (lut) {
+      const o = sampleLut(lut, r, g, b);
+      r += (o[0] - r) * amt;
+      g += (o[1] - g) * amt;
+      b += (o[2] - b) * amt;
+    }
+    d[i] = r * 255;
+    d[i + 1] = g * 255;
+    d[i + 2] = b * 255;
+    d[i + 3] = 255;
+  }
+  c.getContext('2d')!.putImageData(out, 0, 0);
+}
+
+// ———————————————————————————————— Painel: filtros
+const groupsEl = $('groups');
+const gridEl = $('filterGrid');
+let activeGroup = 'Todos';
+
+interface Tile {
+  id: string;
+  name: string;
+  hint: string;
+  group: string;
+  kind: 'filter' | 'preset' | 'none';
+}
+
+function allTiles(): Tile[] {
+  const t: Tile[] = [{ id: 'none', name: 'Original', hint: 'Sem filtro', group: '*', kind: 'none' }];
+  FILTERS.forEach((f: FilterDef) => t.push({ id: f.id, name: f.name, hint: f.hint, group: f.group, kind: 'filter' }));
+  customLuts.forEach((c) => t.push({ id: c.id, name: c.name, hint: 'LUT importada', group: 'Meus', kind: 'filter' }));
+  presets.forEach((p) => t.push({ id: p.id, name: p.name, hint: 'Seu filtro salvo', group: 'Meus', kind: 'preset' }));
+  return t;
+}
+
+function buildGroups() {
+  const gs = ['Todos', ...GROUPS, ...(customLuts.length || presets.length ? ['Meus'] : [])];
+  groupsEl.innerHTML = '';
+  for (const g of gs) {
+    const b = document.createElement('button');
+    b.textContent = g;
+    b.classList.toggle('is-on', g === activeGroup);
+    b.onclick = () => {
+      activeGroup = g;
+      buildGroups();
+      buildGrid(true);
+    };
+    groupsEl.append(b);
+  }
+}
+
+function buildGrid(animate = false) {
+  gridEl.innerHTML = '';
+  const tiles = allTiles().filter((t) => activeGroup === 'Todos' || t.group === activeGroup || t.group === '*');
+  tiles.forEach((t, i) => {
+    const b = document.createElement('button');
+    b.className = 'filter';
+    b.dataset.id = t.id;
+    b.title = t.hint;
+    if (animate) {
+      b.classList.add('enter');
+      b.style.animationDelay = `${Math.min(i, 12) * 18}ms`;
+    }
+    let c = thumbCanvases.get(t.id);
+    if (!c) {
+      c = document.createElement('canvas');
+      thumbCanvases.set(t.id, c);
+      thumbQueue.push(t.id);
+    }
+    const th = document.createElement('div');
+    th.className = 'thumb';
+    th.append(c);
+    const name = document.createElement('span');
+    name.className = 'name';
+    name.textContent = t.name;
+    b.append(th, name);
+    b.onclick = () => pickTile(t);
+    if (t.kind === 'preset') {
+      b.oncontextmenu = (e) => {
+        e.preventDefault();
+        if (confirm(`Apagar o filtro "${t.name}"?`)) {
+          presets = presets.filter((p) => p.id !== t.id);
+          save('rizzo.presets', presets);
+          buildGroups();
+          buildGrid();
+        }
+      };
+    }
+    gridEl.append(b);
+  });
+  markActiveTile();
+  pumpThumbs();
+}
+
+function markActiveTile() {
+  gridEl.querySelectorAll<HTMLElement>('.filter').forEach((el) => {
+    el.classList.toggle('is-on', (state.filter ?? 'none') === el.dataset.id);
+  });
+}
+
+function pickTile(t: Tile) {
+  if (!previewCanvas) return;
+  if (t.kind === 'preset') {
+    const p = presets.find((x) => x.id === t.id)!;
+    state.adjust = { ...DEFAULT_ADJUST, ...clone(p.data.adjust) };
+    state.curves = clone(p.data.curves);
+    state.filter = p.data.filter;
+    state.intensity = p.data.intensity;
+    renderer.setCurves(curveBytes(state.curves));
+    renderer.setLut(getLut(state.filter));
+    syncUI(true);
+    toast(`Filtro "${p.name}" aplicado`);
+  } else {
+    const id = t.kind === 'none' ? null : t.id;
+    if (state.filter === id) return;
+    state.filter = id;
+    renderer.setLut(getLut(id));
+    markActiveTile();
+  }
+  commit();
+  requestRender();
+}
+
+const intensity = slider({
+  label: 'Intensidade do filtro',
+  min: 0,
+  max: 100,
+  value: 100,
+  def: 100,
+  unit: '%',
+  onInput: (v) => {
+    state.intensity = v;
+    requestRender();
+  },
+  onCommit: commit,
+});
+$('intensity').append(intensity.el);
+
+$('savePreset').onclick = () => {
+  if (!previewCanvas) return;
+  const name = prompt('Nome do seu filtro:', `Meu filtro ${presets.length + 1}`)?.trim();
+  if (!name) return;
+  presets.push({
+    id: `p_${Date.now().toString(36)}`,
+    name,
+    data: clone({ adjust: state.adjust, curves: state.curves, filter: state.filter, intensity: state.intensity }),
+  });
+  if (save('rizzo.presets', presets)) {
+    activeGroup = 'Meus';
+    buildGroups();
+    buildGrid(true);
+    toast('Filtro salvo em "Meus"');
+  }
+};
+
+$('importLut').onclick = () => $('cubeFile').click();
+$<HTMLInputElement>('cubeFile').onchange = async (e) => {
+  const input = e.target as HTMLInputElement;
+  const f = input.files?.[0];
+  input.value = '';
+  if (!f) return;
+  try {
+    const lut = parseCube(await f.text());
+    const id = `cube_${Date.now().toString(36)}`;
+    const entry: CustomLut = { id, name: f.name.replace(/\.cube$/i, ''), size: lut.size, data: Array.from(lut.data, (v) => Math.round(v * 1e4) / 1e4) };
+    customLuts.push(entry);
+    lutCache.set(id, lut);
+    if (!save('rizzo.luts', customLuts)) customLuts.pop();
+    activeGroup = 'Meus';
+    buildGroups();
+    buildGrid(true);
+    pickTile({ id, name: entry.name, hint: '', group: 'Meus', kind: 'filter' });
+    toast(`LUT "${entry.name}" importada`);
+  } catch (err) {
+    toast((err as Error).message);
+  }
+};
+
+// ———————————————————————————————— Painel: ajustes
+const sliders = new Map<AdjustKey, Slider>();
+function adjustSlider(key: AdjustKey, label: string, parent: string, opts: Partial<{ min: number; track: string; format: (v: number) => string }> = {}) {
+  const s = slider({
+    label,
+    min: opts.min ?? -100,
+    max: 100,
+    value: state.adjust[key],
+    def: 0,
+    track: opts.track,
+    format: opts.format,
+    onInput: (v) => {
+      state.adjust[key] = v;
+      requestRender();
+    },
+    onCommit: commit,
+  });
+  sliders.set(key, s);
+  $(parent).append(s.el);
+}
+adjustSlider('exposure', 'Exposição', 'light', { format: (v) => `${v > 0 ? '+' : ''}${(v / 50).toFixed(2)} EV` });
+adjustSlider('contrast', 'Contraste', 'light');
+adjustSlider('highlights', 'Altas-luzes', 'light');
+adjustSlider('shadows', 'Sombras', 'light');
+adjustSlider('whites', 'Brancos', 'light');
+adjustSlider('blacks', 'Pretos', 'light');
+adjustSlider('temperature', 'Temperatura', 'color', {
+  track: 'linear-gradient(90deg, oklch(0.62 0.13 250), oklch(0.5 0.01 80), oklch(0.8 0.14 85))',
+});
+adjustSlider('tint', 'Tonalidade', 'color', {
+  track: 'linear-gradient(90deg, oklch(0.65 0.15 145), oklch(0.5 0.01 80), oklch(0.65 0.17 340))',
+});
+adjustSlider('vibrance', 'Vibração', 'color');
+adjustSlider('saturation', 'Saturação', 'color');
+adjustSlider('sharpen', 'Nitidez', 'effects', { min: 0 });
+adjustSlider('fade', 'Esmaecer', 'effects', { min: 0 });
+adjustSlider('vignette', 'Vinheta', 'effects');
+adjustSlider('grain', 'Granulação', 'effects', { min: 0 });
+
+// Auto
+const autoBox = $('autoBox');
+autoBox.innerHTML = `
+  <label class="switch-row" style="margin-top:0">
+    <span><strong>Auto-ajuste</strong><small>Níveis e balanço de branco pelo histograma</small></span>
+    <input type="checkbox" class="switch" id="autoSwitch" />
+  </label>`;
+const autoAmount = slider({
+  label: 'Força do auto',
+  min: 0,
+  max: 100,
+  value: 100,
+  def: 100,
+  unit: '%',
+  onInput: (v) => {
+    state.auto.amount = v;
+    requestRender();
+  },
+  onCommit: commit,
+});
+autoBox.append(autoAmount.el);
+function setAuto(on: boolean) {
+  if (!previewCanvas || !autoStats) return;
+  state.auto.on = on;
+  state.auto.lo = autoStats.lo;
+  state.auto.hi = autoStats.hi;
+  syncUI();
+  commit();
+  requestRender();
+  if (on) toast('Auto-ajuste aplicado');
+}
+$<HTMLInputElement>('autoSwitch').onchange = (e) => setAuto((e.target as HTMLInputElement).checked);
+$('auto').onclick = () => setAuto(!state.auto.on);
+
+// Curvas
+const curves = curveEditor(
+  () => state.curves,
+  (c, isCommit) => {
+    state.curves = c;
+    renderer.setCurves(curveBytes(c));
+    requestRender();
+    if (isCommit) commit();
+  },
+);
+$('curves').append(curves.el);
+
+// ———————————————————————————————— Painel: desfoque
+const blurSliders: Record<string, Slider> = {};
+function blurSlider(key: 'amount' | 'radius' | 'feather' | 'angle', label: string, min: number, max: number, unit = '') {
+  const s = slider({
+    label,
+    min,
+    max,
+    value: state.blur[key],
+    def: defaultState().blur[key],
+    unit,
+    onInput: (v) => {
+      state.blur[key] = v;
+      setMaskTarget(0.85);
+      drawOverlay();
+      requestRender();
+    },
+    onCommit: () => {
+      setMaskTarget(0);
+      commit();
+    },
+  });
+  blurSliders[key] = s;
+  $('blurSliders').append(s.el);
+}
+blurSlider('amount', 'Intensidade do desfoque', 0, 100);
+blurSlider('radius', 'Tamanho da área nítida', 0, 100);
+blurSlider('feather', 'Suavidade da transição', 0, 100);
+blurSlider('angle', 'Ângulo da faixa', -90, 90, '°');
+
+const brushSizeSlider = slider({
+  label: 'Tamanho do pincel',
+  min: 10,
+  max: 400,
+  value: brushSize,
+  def: 90,
+  unit: ' px',
+  onInput: (v) => {
+    brushSize = v;
+    drawOverlay();
+  },
+});
+const brushHardSlider = slider({
+  label: 'Dureza da borda',
+  min: 0,
+  max: 100,
+  value: brushHard,
+  def: 40,
+  unit: '%',
+  onInput: (v) => {
+    brushHard = v;
+    drawOverlay();
+  },
+});
+$('brushSliders').append(brushSizeSlider.el, brushHardSlider.el);
+
+const HINTS: Record<BlurShape, string> = {
+  radial: 'Arraste o círculo na foto para posicionar o foco. A bolinha da borda muda o tamanho.',
+  linear: 'Efeito miniatura (tilt-shift): uma faixa nítida com desfoque acima e abaixo. Gire pela bolinha.',
+  all: 'Desfoca a foto inteira. Use "Manter nítido" e pinte por cima da pessoa ou do objeto.',
+};
+
+$<HTMLInputElement>('blurOn').onchange = (e) => {
+  state.blur.enabled = (e.target as HTMLInputElement).checked;
+  syncUI();
+  commit();
+  if (state.blur.enabled) {
+    setMaskTarget(0.85);
+    setTimeout(() => setMaskTarget(0), 650);
+  }
+  requestRender();
+};
+$<HTMLInputElement>('blurInvert').onchange = (e) => {
+  state.blur.invert = (e.target as HTMLInputElement).checked;
+  commit();
+  requestRender();
+};
+$<HTMLInputElement>('showMask').onchange = (e) => {
+  showMaskPinned = (e.target as HTMLInputElement).checked;
+  setMaskTarget(showMaskPinned ? 1 : 0);
+};
+$('clearMask').onclick = () => {
+  for (const c of [maskS, maskB]) c.getContext('2d')!.clearRect(0, 0, c.width, c.height);
+  maskVer++;
+  renderer.setMask(maskS, maskB);
+  commit();
+  requestRender();
+  toast('Pincel limpo');
+};
+
+function setupSeg(el: HTMLElement, attr: string, onPick: (v: string) => void) {
+  el.addEventListener('click', (e) => {
+    const b = (e.target as HTMLElement).closest('button');
+    if (!b || !el.contains(b)) return;
+    onPick(b.getAttribute(attr)!);
+  });
+}
+function paintSeg(el: HTMLElement, attr: string, value: string) {
+  let on: HTMLElement | null = null;
+  el.querySelectorAll<HTMLElement>('button').forEach((b) => {
+    const is = b.getAttribute(attr) === value;
+    b.classList.toggle('is-on', is);
+    if (is) on = b;
+  });
+  const pill = el.querySelector('.seg-pill') as HTMLElement;
+  if (on && pill) {
+    const o = on as HTMLElement;
+    pill.style.width = `${o.offsetWidth}px`;
+    pill.style.transform = `translateX(${o.offsetLeft - 3}px)`;
+  }
+}
+
+setupSeg($('shapeSeg'), 'data-shape', (v) => {
+  state.blur.shape = v as BlurShape;
+  tool = v === 'all' ? 'sharp' : 'move';
+  syncUI();
+  commit();
+  setMaskTarget(0.85);
+  setTimeout(() => setMaskTarget(0), 650);
+  requestRender();
+});
+setupSeg($('toolSeg'), 'data-tool', (v) => {
+  tool = v as typeof tool;
+  syncUI();
+});
+
+// ———————————————————————————————— Sobreposição (alças e pincel)
+const NS = 'http://www.w3.org/2000/svg';
+let cursorPos: { x: number; y: number } | null = null;
+
+function svg(tag: string, attrs: Record<string, string | number>) {
+  const e = document.createElementNS(NS, tag);
+  for (const k in attrs) e.setAttribute(k, String(attrs[k]));
+  return e;
+}
+
+function geom() {
+  const u = Math.min(disp.w, disp.h);
+  const b = state.blur;
+  return {
+    u,
+    cx: b.cx * disp.w,
+    cy: b.cy * disp.h,
+    r: (b.radius / 100) * 0.8 * u,
+    f: ((b.feather / 100) * 0.6 + 0.01) * u,
+    a: (b.angle * Math.PI) / 180,
+  };
+}
+
+function drawOverlay() {
+  overlay.innerHTML = '';
+  if (!previewCanvas) return;
+  const g = svg('g', { class: 'shapes' });
+  const { cx, cy, r, f, a, u } = geom();
+  const shape = state.blur.shape;
+  if (shape === 'radial') {
+    g.append(
+      svg('circle', { class: 'ring-soft', cx, cy, r: r + f }),
+      svg('circle', { class: 'ring', cx, cy, r: Math.max(1, r) }),
+      svg('circle', { class: 'handle', 'data-h': 'center', cx, cy, r: 6 }),
+      svg('circle', { class: 'handle', 'data-h': 'radius', cx: cx + Math.max(r, 8), cy, r: 6 }),
+    );
+  } else if (shape === 'linear') {
+    const dx = Math.cos(a), dy = Math.sin(a);
+    const nx = -Math.sin(a), ny = Math.cos(a);
+    const L = Math.hypot(disp.w, disp.h);
+    const line = (off: number, cls: string) =>
+      svg('line', {
+        class: cls,
+        x1: cx + nx * off - dx * L,
+        y1: cy + ny * off - dy * L,
+        x2: cx + nx * off + dx * L,
+        y2: cy + ny * off + dy * L,
+      });
+    g.append(line(r, 'ring'), line(-r, 'ring'), line(r + f, 'ring-soft'), line(-r - f, 'ring-soft'));
+    g.append(
+      svg('circle', { class: 'handle', 'data-h': 'center', cx, cy, r: 6 }),
+      svg('circle', { class: 'handle', 'data-h': 'radius', cx: cx + nx * Math.max(r, 8), cy: cy + ny * Math.max(r, 8), r: 6 }),
+      svg('circle', { class: 'handle', 'data-h': 'angle', cx: cx + dx * u * 0.32, cy: cy + dy * u * 0.32, r: 6 }),
+    );
+  }
+  overlay.append(g);
+  if (cursorPos && tool !== 'move' && tab === 'blur' && state.blur.enabled) {
+    const rr = brushSize / 2;
+    overlay.append(
+      svg('circle', { class: 'brush', cx: cursorPos.x, cy: cursorPos.y, r: rr }),
+      svg('circle', { class: 'brush-in', cx: cursorPos.x, cy: cursorPos.y, r: rr * (brushHard / 100) }),
+    );
+  }
+  overlay.style.cursor = tab === 'blur' && state.blur.enabled ? (tool === 'move' ? 'move' : 'none') : 'default';
+  overlay.style.pointerEvents = tab === 'blur' && state.blur.enabled ? 'auto' : 'none';
+}
+
+function localPos(e: PointerEvent) {
+  const r = overlay.getBoundingClientRect();
+  return { x: ((e.clientX - r.left) / r.width) * disp.w, y: ((e.clientY - r.top) / r.height) * disp.h };
+}
+
+function dab(x: number, y: number) {
+  const s = maskS.width / disp.w;
+  const rad = (brushSize / 2) * s;
+  const px = x * s, py = y * s;
+  const paint = tool === 'sharp' ? maskS : maskB;
+  const erase = tool === 'sharp' ? maskB : maskS;
+  const mk = (ctx: CanvasRenderingContext2D) => {
+    const gr = ctx.createRadialGradient(px, py, rad * (brushHard / 100) * 0.98, px, py, rad);
+    gr.addColorStop(0, 'rgba(255,255,255,0.55)');
+    gr.addColorStop(1, 'rgba(255,255,255,0)');
+    ctx.fillStyle = gr;
+    ctx.beginPath();
+    ctx.arc(px, py, rad, 0, Math.PI * 2);
+    ctx.fill();
+  };
+  const pc = paint.getContext('2d')!;
+  pc.globalCompositeOperation = 'source-over';
+  mk(pc);
+  const ec = erase.getContext('2d')!;
+  ec.globalCompositeOperation = 'destination-out';
+  mk(ec);
+  ec.globalCompositeOperation = 'source-over';
+  maskDirty = true;
+}
+
+let maskUploadRaf = 0;
+function flushMask() {
+  if (maskUploadRaf) return;
+  maskUploadRaf = requestAnimationFrame(() => {
+    maskUploadRaf = 0;
+    if (!maskDirty) return;
+    maskDirty = false;
+    renderer.setMask(maskS, maskB);
+    requestRender();
+  });
+}
+
+overlay.addEventListener('pointerdown', (e) => {
+  if (e.button !== 0 || !previewCanvas) return;
+  overlay.setPointerCapture(e.pointerId);
+  const start = localPos(e);
+  const handle = (e.target as Element).getAttribute?.('data-h');
+  const g0 = geom();
+  const b0 = { ...state.blur };
+
+  if (tool === 'move') {
+    setMaskTarget(0.85);
+    const move = (ev: PointerEvent) => {
+      const p = localPos(ev);
+      if (handle === 'radius') {
+        let d: number;
+        if (state.blur.shape === 'linear') d = Math.abs((p.x - g0.cx) * -Math.sin(g0.a) + (p.y - g0.cy) * Math.cos(g0.a));
+        else d = Math.hypot(p.x - g0.cx, p.y - g0.cy);
+        state.blur.radius = Math.round(Math.min(100, Math.max(0, (d / (0.8 * g0.u)) * 100)));
+        blurSliders.radius.set(state.blur.radius);
+      } else if (handle === 'angle') {
+        let ang = (Math.atan2(p.y - g0.cy, p.x - g0.cx) * 180) / Math.PI;
+        if (ang > 90) ang -= 180;
+        if (ang < -90) ang += 180;
+        if (!ev.shiftKey) ang = Math.abs(ang) < 4 ? 0 : ang; // ímã no horizontal
+        state.blur.angle = Math.round(ang);
+        blurSliders.angle.set(state.blur.angle);
+      } else {
+        state.blur.cx = Math.min(1, Math.max(0, b0.cx + (p.x - start.x) / disp.w));
+        state.blur.cy = Math.min(1, Math.max(0, b0.cy + (p.y - start.y) / disp.h));
+      }
+      drawOverlay();
+      requestRender();
+    };
+    const up = () => {
+      overlay.removeEventListener('pointermove', move);
+      overlay.removeEventListener('pointerup', up);
+      overlay.removeEventListener('pointercancel', up);
+      setMaskTarget(0);
+      commit();
+    };
+    overlay.addEventListener('pointermove', move);
+    overlay.addEventListener('pointerup', up);
+    overlay.addEventListener('pointercancel', up);
+    return;
+  }
+
+  // Pincel
+  setMaskTarget(0.7);
+  let last = start;
+  dab(start.x, start.y);
+  flushMask();
+  const move = (ev: PointerEvent) => {
+    const p = localPos(ev);
+    const dist = Math.hypot(p.x - last.x, p.y - last.y);
+    const spacing = Math.max(1.5, brushSize * 0.12);
+    const n = Math.floor(dist / spacing);
+    for (let i = 1; i <= n; i++) {
+      const t = (i * spacing) / dist;
+      dab(last.x + (p.x - last.x) * t, last.y + (p.y - last.y) * t);
+    }
+    if (n) last = { x: last.x + ((p.x - last.x) * n * spacing) / dist, y: last.y + ((p.y - last.y) * n * spacing) / dist };
+    flushMask();
+  };
+  const up = () => {
+    overlay.removeEventListener('pointermove', move);
+    overlay.removeEventListener('pointerup', up);
+    overlay.removeEventListener('pointercancel', up);
+    maskVer++;
+    setMaskTarget(0);
+    commit();
+  };
+  overlay.addEventListener('pointermove', move);
+  overlay.addEventListener('pointerup', up);
+  overlay.addEventListener('pointercancel', up);
+});
+overlay.addEventListener('pointermove', (e) => {
+  cursorPos = localPos(e);
+  if (tool !== 'move') drawOverlay();
+});
+overlay.addEventListener('pointerleave', () => {
+  cursorPos = null;
+  drawOverlay();
+});
+
+// ———————————————————————————————— Sincronizar UI com o estado
+function syncUI(animate = false) {
+  for (const [k, s] of sliders) s.set(state.adjust[k], animate);
+  intensity.set(state.intensity, animate);
+  autoAmount.set(state.auto.amount, animate);
+  for (const k of ['amount', 'radius', 'feather', 'angle'] as const) blurSliders[k].set(state.blur[k], animate);
+  $<HTMLInputElement>('autoSwitch').checked = state.auto.on;
+  $('auto').setAttribute('aria-pressed', String(state.auto.on));
+  $<HTMLInputElement>('blurOn').checked = state.blur.enabled;
+  $<HTMLInputElement>('blurInvert').checked = state.blur.invert;
+  app.dataset.blur = state.blur.enabled ? 'on' : 'off';
+  paintSeg($('shapeSeg'), 'data-shape', state.blur.shape);
+  paintSeg($('toolSeg'), 'data-tool', tool);
+  $('shapeHint').textContent = HINTS[state.blur.shape];
+  blurSliders.angle.el.style.display = state.blur.shape === 'linear' ? '' : 'none';
+  const shaped = state.blur.shape !== 'all';
+  blurSliders.radius.el.style.display = shaped ? '' : 'none';
+  blurSliders.feather.el.style.display = shaped ? '' : 'none';
+  ($('blurInvert').parentElement as HTMLElement).style.display = shaped ? '' : 'none';
+  markActiveTile();
+  curves.setCurves(state.curves);
+  drawOverlay();
+}
+
+// ———————————————————————————————— Abas
+const tabsEl = document.querySelector('.tabs') as HTMLElement;
+function setTab(t: typeof tab) {
+  tab = t;
+  app.dataset.tab = t;
+  tabsEl.querySelectorAll<HTMLElement>('button').forEach((b) => {
+    const on = b.dataset.tab === t;
+    b.classList.toggle('is-on', on);
+    b.setAttribute('aria-selected', String(on));
+    if (on) {
+      const ink = tabsEl.querySelector('.tabs-ink') as HTMLElement;
+      const w = b.offsetWidth * 0.42;
+      ink.style.width = `${w}px`;
+      ink.style.transform = `translateX(${b.offsetLeft + (b.offsetWidth - w) / 2}px)`;
+    }
+  });
+  document.querySelectorAll<HTMLElement>('.pane').forEach((p) => p.classList.toggle('is-on', p.dataset.pane === t));
+  // as pílulas dos segmentados só medem certo quando visíveis
+  requestAnimationFrame(() => syncSegs());
+  drawOverlay();
+}
+function syncSegs() {
+  paintSeg($('shapeSeg'), 'data-shape', state.blur.shape);
+  paintSeg($('toolSeg'), 'data-tool', tool);
+}
+tabsEl.addEventListener('click', (e) => {
+  const b = (e.target as HTMLElement).closest('button');
+  if (b) setTab(b.dataset.tab as typeof tab);
+});
+
+// ———————————————————————————————— Barra superior
+$('undo').onclick = () => {
+  const s = history.undo();
+  if (s) restore(s);
+};
+$('redo').onclick = () => {
+  const s = history.redo();
+  if (s) restore(s);
+};
+$('reset').onclick = () => {
+  if (!previewCanvas) return;
+  state = defaultState();
+  for (const c of [maskS, maskB]) c.getContext('2d')!.clearRect(0, 0, c.width, c.height);
+  maskVer++;
+  renderer.setMask(maskS, maskB);
+  renderer.setLut(null);
+  renderer.setCurves(curveBytes(state.curves));
+  syncUI(true);
+  commit();
+  requestRender();
+  toast('Edições removidas (Ctrl+Z desfaz)');
+};
+function setCompare(on: boolean) {
+  if (!previewCanvas || comparing === on) return;
+  comparing = on;
+  app.classList.toggle('is-comparing', on);
+  requestRender();
+}
+const cmp = $('compare');
+cmp.addEventListener('pointerdown', () => setCompare(true));
+for (const ev of ['pointerup', 'pointerleave', 'pointercancel']) cmp.addEventListener(ev, () => setCompare(false));
+
+const fileInput = $<HTMLInputElement>('file');
+$('open').onclick = $('open2').onclick = () => fileInput.click();
+fileInput.onchange = () => {
+  const f = fileInput.files?.[0];
+  fileInput.value = '';
+  if (f) openFile(f);
+};
+$('sample').onclick = () => {
+  const c = makeSample();
+  fileName = 'exemplo';
+  setImage(c, c.width, c.height);
+};
+
+// Arrastar e soltar
+let dragDepth = 0;
+window.addEventListener('dragenter', (e) => {
+  if (!e.dataTransfer?.types.includes('Files')) return;
+  dragDepth++;
+  app.classList.add('is-dropping');
+});
+window.addEventListener('dragleave', () => {
+  dragDepth = Math.max(0, dragDepth - 1);
+  if (!dragDepth) app.classList.remove('is-dropping');
+});
+window.addEventListener('dragover', (e) => e.preventDefault());
+window.addEventListener('drop', (e) => {
+  e.preventDefault();
+  dragDepth = 0;
+  app.classList.remove('is-dropping');
+  const f = e.dataTransfer?.files?.[0];
+  if (!f) return;
+  if (/\.cube$/i.test(f.name)) {
+    const dt = new DataTransfer();
+    dt.items.add(f);
+    const ci = $<HTMLInputElement>('cubeFile');
+    ci.files = dt.files;
+    ci.dispatchEvent(new Event('change'));
+  } else openFile(f);
+});
+
+// ———————————————————————————————— Exportar
+const pop = $('exportPop');
+let fmt = 'image/jpeg';
+let exportSize = 0;
+let quality = 92;
+const qualitySlider = slider({
+  label: 'Qualidade',
+  min: 50,
+  max: 100,
+  value: quality,
+  def: 92,
+  unit: '%',
+  onInput: (v) => (quality = v),
+});
+$('qualityBox').append(qualitySlider.el);
+setupSeg($('fmtSeg'), 'data-fmt', (v) => {
+  fmt = v;
+  paintSeg($('fmtSeg'), 'data-fmt', v);
+  qualitySlider.el.style.display = v === 'image/png' ? 'none' : '';
+});
+setupSeg($('sizeSeg'), 'data-size', (v) => {
+  exportSize = Number(v);
+  paintSeg($('sizeSeg'), 'data-size', v);
+});
+
+function openPop() {
+  const r = $('export').getBoundingClientRect();
+  pop.hidden = false;
+  pop.classList.remove('is-closing');
+  pop.style.top = `${r.bottom + 8}px`;
+  pop.style.right = `${window.innerWidth - r.right}px`;
+  requestAnimationFrame(() => {
+    paintSeg($('fmtSeg'), 'data-fmt', fmt);
+    paintSeg($('sizeSeg'), 'data-size', String(exportSize));
+  });
+}
+function closePop() {
+  if (pop.hidden) return;
+  pop.classList.add('is-closing');
+  setTimeout(() => {
+    pop.hidden = true;
+    pop.classList.remove('is-closing');
+  }, 140);
+}
+$('export').onclick = (e) => {
+  e.stopPropagation();
+  if (pop.hidden) openPop();
+  else closePop();
+};
+document.addEventListener('pointerdown', (e) => {
+  if (!pop.hidden && !pop.contains(e.target as Node) && !(e.target as Element).closest('#export')) closePop();
+});
+
+$('doExport').onclick = async () => {
+  if (!original) return;
+  const btn = $<HTMLButtonElement>('doExport');
+  btn.disabled = true;
+  btn.textContent = 'Processando…';
+  await new Promise((r) => setTimeout(r, 30));
+  try {
+    const c = document.createElement('canvas');
+    const ex = new Renderer(c, true);
+    // no celular a memória é menor: limita a 4096 px para não travar
+    const lim = Math.min(ex.maxTextureSize, isMobile() ? 4096 : 8192, exportSize || Infinity);
+    const s = Math.min(1, lim / Math.max(origW, origH));
+    const w = Math.round(origW * s), h = Math.round(origH * s);
+    let src: TexImageSource = original;
+    if (s < 1 || original instanceof HTMLCanvasElement) {
+      const tmp = document.createElement('canvas');
+      tmp.width = w;
+      tmp.height = h;
+      const tctx = tmp.getContext('2d')!;
+      tctx.imageSmoothingQuality = 'high';
+      tctx.drawImage(original, 0, 0, w, h);
+      src = tmp;
+    }
+    ex.setImage(src, w, h);
+    ex.setCurves(curveBytes(state.curves));
+    ex.setLut(getLut(state.filter));
+    ex.setMask(maskS, maskB);
+    ex.render(state);
+    const blob: Blob | null = await new Promise((r) => c.toBlob(r, fmt, quality / 100));
+    ex.dispose();
+    if (!blob) throw new Error('falha ao gerar o arquivo');
+    const ext = fmt === 'image/png' ? 'png' : fmt === 'image/webp' ? 'webp' : 'jpg';
+    const name = `${fileName}-rizzo.${ext}`;
+    // No celular: abre o menu de compartilhar, que tem "Salvar imagem" (vai para a galeria)
+    if (isMobile() && navigator.canShare) {
+      const file = new File([blob], name, { type: blob.type });
+      if (navigator.canShare({ files: [file] })) {
+        try {
+          await navigator.share({ files: [file] });
+          closePop();
+          toast('Pronto! Escolha "Salvar imagem" para ir para a galeria');
+          return;
+        } catch (err) {
+          if ((err as Error).name === 'AbortError') return;
+        }
+      }
+    }
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(blob);
+    a.download = name;
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(a.href), 4000);
+    closePop();
+    toast(`Exportado: ${w}×${h} px`);
+  } catch (err) {
+    toast(`Erro ao exportar: ${(err as Error).message}`);
+  } finally {
+    btn.disabled = false;
+    btn.textContent = 'Baixar';
+  }
+};
+
+// ———————————————————————————————— Toast
+let toastTimer = 0;
+function toast(msg: string) {
+  toastEl.textContent = msg;
+  toastEl.classList.add('is-on');
+  clearTimeout(toastTimer);
+  toastTimer = window.setTimeout(() => toastEl.classList.remove('is-on'), 2200);
+}
+
+// ———————————————————————————————— Atalhos
+window.addEventListener('keydown', (e) => {
+  const t = e.target as HTMLElement;
+  if (t.tagName === 'INPUT' && (t as HTMLInputElement).type !== 'checkbox') return;
+  const mod = e.metaKey || e.ctrlKey;
+  if (mod && e.key.toLowerCase() === 'z') {
+    e.preventDefault();
+    $(e.shiftKey ? 'redo' : 'undo').click();
+  } else if (mod && e.key.toLowerCase() === 'y') {
+    e.preventDefault();
+    $('redo').click();
+  } else if (mod && e.key.toLowerCase() === 'o') {
+    e.preventDefault();
+    fileInput.click();
+  } else if (mod && (e.key.toLowerCase() === 's' || e.key.toLowerCase() === 'e')) {
+    e.preventDefault();
+    if (previewCanvas) openPop();
+  } else if (mod) return;
+  else if (e.key === '\\') setCompare(true);
+  else if (e.key === 'Escape') closePop();
+  else if (t.getAttribute('role') === 'slider') return;
+  else if (e.key === '1') setTab('filters');
+  else if (e.key === '2') setTab('adjust');
+  else if (e.key === '3') setTab('blur');
+  else if (e.key.toLowerCase() === 'a' && previewCanvas) setAuto(!state.auto.on);
+  else if (e.key === '[' || e.key === ']') {
+    brushSize = Math.min(400, Math.max(10, brushSize + (e.key === ']' ? 10 : -10)));
+    brushSizeSlider.set(brushSize);
+    drawOverlay();
+  }
+});
+window.addEventListener('keyup', (e) => {
+  if (e.key === '\\') setCompare(false);
+});
+
+// ———————————————————————————————— Início
+// App instalável e offline (só na versão publicada)
+if (import.meta.env.PROD && 'serviceWorker' in navigator) {
+  window.addEventListener('load', () => navigator.serviceWorker.register('./sw.js').catch(() => {}));
+}
+buildGroups();
+buildGrid();
+setTab('filters');
+syncUI();
+// usado pelos testes automatizados
+(window as unknown as { rizzo: unknown }).rizzo = { get state() { return state; }, loadSample: () => $('sample').click() };
+if (isMobile()) {
+  const h = document.querySelector('.drop h1');
+  if (h) h.textContent = 'Escolha uma foto';
+}

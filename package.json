@@ -1,0 +1,20 @@
+{
+  "name": "rizzo-editor",
+  "private": true,
+  "version": "1.0.0",
+  "type": "module",
+  "description": "Editor de fotos local, sem IA: filtros por LUT, ajustes de cor e desfoque de fundo.",
+  "scripts": {
+    "dev": "vite --open",
+    "build": "tsc --noEmit && vite build",
+    "preview": "vite preview --open"
+  },
+  "dependencies": {
+    "@fontsource-variable/geist": "^5.3.1",
+    "@fontsource-variable/geist-mono": "^5.3.1"
+  },
+  "devDependencies": {
+    "typescript": "^7.0.2",
+    "vite": "^8.4.2"
+  }
+}

@@ -1,0 +1,179 @@
+<!doctype html>
+<html lang="pt-BR">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+    <meta name="theme-color" content="#16120e" />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+    <meta name="apple-mobile-web-app-title" content="Rizzo" />
+    <link rel="manifest" href="./manifest.webmanifest" />
+    <link rel="apple-touch-icon" href="./icon-192.png" />
+    <meta name="color-scheme" content="dark" />
+    <title>Rizzo — editor de fotos</title>
+    <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><rect width='32' height='32' rx='9' fill='%23e8b06a'/><circle cx='16' cy='16' r='7' fill='none' stroke='%23221a12' stroke-width='3'/></svg>" />
+  </head>
+  <body>
+    <div class="app" data-state="empty">
+      <header class="topbar">
+        <div class="brand">
+          <span class="brand-mark" aria-hidden="true"></span>
+          <span class="brand-name">Rizzo</span>
+        </div>
+
+        <div class="toolbar" role="toolbar" aria-label="Ações">
+          <button class="icon-btn" id="undo" title="Desfazer (Ctrl+Z)" aria-label="Desfazer" disabled>
+            <svg viewBox="0 0 24 24"><path d="M9 14 4 9l5-5"/><path d="M4 9h10.5a5.5 5.5 0 0 1 0 11H11"/></svg>
+          </button>
+          <button class="icon-btn" id="redo" title="Refazer (Ctrl+Shift+Z)" aria-label="Refazer" disabled>
+            <svg viewBox="0 0 24 24"><path d="m15 14 5-5-5-5"/><path d="M20 9H9.5a5.5 5.5 0 0 0 0 11H13"/></svg>
+          </button>
+          <span class="divider"></span>
+          <button class="chip-btn" id="compare" title="Segure para ver o original (tecla \)" aria-label="Comparar com o original" disabled>
+            <svg viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M12 4v16"/></svg>
+            <span>Antes</span>
+          </button>
+          <button class="chip-btn" id="auto" title="Ajuste automático por histograma (A)" aria-pressed="false" disabled>
+            <svg viewBox="0 0 24 24"><path d="M4 20V10"/><path d="M9 20V4"/><path d="M14 20v-7"/><path d="M19 20v-4"/></svg>
+            <span>Auto</span>
+          </button>
+          <button class="chip-btn" id="reset" title="Remover todas as edições" disabled>
+            <svg viewBox="0 0 24 24"><path d="M3 12a9 9 0 1 0 3-6.7L3 8"/><path d="M3 3v5h5"/></svg>
+            <span>Redefinir</span>
+          </button>
+        </div>
+
+        <div class="top-right">
+          <button class="ghost-btn" id="open" title="Abrir foto (Ctrl+O)">Abrir</button>
+          <button class="primary-btn" id="export" disabled>
+            <svg viewBox="0 0 24 24"><path d="M12 4v11"/><path d="m7 10 5 5 5-5"/><path d="M5 20h14"/></svg>
+            Exportar
+          </button>
+        </div>
+      </header>
+
+      <main class="stage" id="stage">
+        <section class="empty" id="empty">
+          <div class="drop">
+            <div class="drop-art" aria-hidden="true">
+              <span></span><span></span><span></span>
+            </div>
+            <h1>Solte uma foto aqui</h1>
+            <p>Tudo roda no seu computador. Sem IA, sem upload: só cor, luz e ótica.</p>
+            <div class="drop-actions">
+              <button class="primary-btn" id="open2">Escolher foto</button>
+              <button class="ghost-btn" id="sample">Usar foto de exemplo</button>
+            </div>
+            <small>JPG, PNG ou WebP</small>
+          </div>
+        </section>
+
+        <div class="viewport" id="viewport" hidden>
+          <div class="frame" id="frame">
+            <canvas id="view"></canvas>
+            <svg class="overlay" id="overlay"></svg>
+            <span class="badge" id="badge">Original</span>
+          </div>
+        </div>
+        <div class="dropping" aria-hidden="true"><span>Solte para abrir</span></div>
+      </main>
+
+      <aside class="panel" id="panel">
+        <div class="histo"><canvas id="histo"></canvas></div>
+        <nav class="tabs" role="tablist">
+          <button role="tab" data-tab="filters" class="is-on">Filtros</button>
+          <button role="tab" data-tab="adjust">Ajustes</button>
+          <button role="tab" data-tab="blur">Desfoque</button>
+          <span class="tabs-ink"></span>
+        </nav>
+        <div class="panel-body">
+          <section class="pane is-on" data-pane="filters">
+            <div class="groups" id="groups"></div>
+            <div class="filter-grid" id="filterGrid"></div>
+            <div class="pane-foot">
+              <div id="intensity"></div>
+              <div class="row-actions">
+                <button class="ghost-btn sm" id="savePreset">Salvar meu filtro</button>
+                <button class="ghost-btn sm" id="importLut">Importar LUT .cube</button>
+              </div>
+            </div>
+          </section>
+
+          <section class="pane" data-pane="adjust">
+            <div class="group-title">Automático</div>
+            <div id="autoBox"></div>
+            <div class="group-title">Luz</div>
+            <div id="light"></div>
+            <div class="group-title">Cor</div>
+            <div id="color"></div>
+            <div class="group-title">Curvas</div>
+            <div id="curves"></div>
+            <div class="group-title">Efeitos</div>
+            <div id="effects"></div>
+          </section>
+
+          <section class="pane" data-pane="blur">
+            <label class="switch-row">
+              <span>
+                <strong>Desfocar fundo</strong>
+                <small>Simula a profundidade de campo de uma lente</small>
+              </span>
+              <input type="checkbox" class="switch" id="blurOn" />
+            </label>
+            <div class="blur-body" id="blurBody">
+              <div class="group-title">Forma do foco</div>
+              <div class="seg" id="shapeSeg">
+                <button data-shape="radial" class="is-on">Círculo</button>
+                <button data-shape="linear">Faixa</button>
+                <button data-shape="all">Pincel</button>
+                <span class="seg-pill"></span>
+              </div>
+              <p class="hint" id="shapeHint"></p>
+              <div id="blurSliders"></div>
+              <label class="check-row"><input type="checkbox" id="blurInvert" /> Inverter (desfocar o centro)</label>
+
+              <div class="group-title">Pincel</div>
+              <div class="seg seg-sm" id="toolSeg">
+                <button data-tool="move" class="is-on">Mover foco</button>
+                <button data-tool="sharp">Manter nítido</button>
+                <button data-tool="blur">Desfocar</button>
+                <span class="seg-pill"></span>
+              </div>
+              <div id="brushSliders"></div>
+              <div class="row-actions">
+                <label class="check-row"><input type="checkbox" id="showMask" /> Mostrar máscara</label>
+                <button class="link-btn" id="clearMask">Limpar pincel</button>
+              </div>
+            </div>
+          </section>
+        </div>
+      </aside>
+    </div>
+
+    <div class="popover" id="exportPop" role="dialog" aria-label="Exportar" hidden>
+      <div class="pop-title">Exportar foto</div>
+      <div class="group-title">Formato</div>
+      <div class="seg seg-sm" id="fmtSeg">
+        <button data-fmt="image/jpeg" class="is-on">JPG</button>
+        <button data-fmt="image/png">PNG</button>
+        <button data-fmt="image/webp">WebP</button>
+        <span class="seg-pill"></span>
+      </div>
+      <div class="group-title">Tamanho</div>
+      <div class="seg seg-sm" id="sizeSeg">
+        <button data-size="0" class="is-on">Original</button>
+        <button data-size="2048">2048 px</button>
+        <button data-size="1080">1080 px</button>
+        <span class="seg-pill"></span>
+      </div>
+      <div id="qualityBox"></div>
+      <button class="primary-btn wide" id="doExport">Baixar</button>
+    </div>
+
+    <div class="toast" id="toast" role="status" aria-live="polite"></div>
+    <input type="file" id="file" accept="image/*" hidden />
+    <input type="file" id="cubeFile" accept=".cube" hidden />
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>
