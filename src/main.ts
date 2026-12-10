@@ -1,6 +1,7 @@
 import './style.css';
 import { setupGate } from './gate';
-import { createFolder, deleteFolder, deletePhoto, fmtBytes, listFolders, makeZip, photosIn, savePhoto, storageInfo, type Folder } from './folders';
+import { createFolder, deleteFolder, deletePhoto, fmtBytes, getPhoto, isGrayscale, listFolders, makeThumb, makeZip, photosIn, putPhoto, savePhoto, storageInfo, toBlackWhite, type Folder, type SavedPhoto } from './folders';
+import { LAYOUTS, SLIDE_H, SLIDE_W, layoutCells, renderSlide, type CarItem, type Cell, type Layout } from './carousel';
 import { DEFAULT_GEO, RATIOS, fitRatio, frameSize, geoMatrix, outSize, renderGeo, rotCrop, rotPoint, sameGeo, type Crop, type Geo } from './geo';
 import { putRecent, getRecent, deleteRecent, listRecent, daysLeft, newId, type RecentEntry } from './recent';
 setupGate();
@@ -161,7 +162,7 @@ function startRecent(image: Blob) {
   scheduleSave();
 }
 function scheduleSave() {
-  if (!currentId) return;
+  if (!currentId && !folderCtx) return;
   thumbWanted = true;
   requestRender();
   clearTimeout(saveTimer);
@@ -170,6 +171,17 @@ function scheduleSave() {
 async function saveNow() {
   clearTimeout(saveTimer);
   saveTimer = 0;
+  if (folderCtx) {
+    const ctx = folderCtx;
+    try {
+      if (!savedMask || savedMask.ver !== maskVer) savedMask = { ver: maskVer, s: await canvasBlob(maskS), b: await canvasBlob(maskB) };
+      const ph = await getPhoto(ctx.photoId);
+      if (ph) await putPhoto({ ...ph, state: clone(state), maskS: savedMask.s, maskB: savedMask.b, thumbEdited: lastThumb ?? ph.thumbEdited ?? null });
+    } catch (err) {
+      console.warn('Não foi possível guardar a edição na pasta', err);
+    }
+    return;
+  }
   if (!currentId || !currentImage) return;
   try {
     if (!savedMask || savedMask.ver !== maskVer) {
@@ -342,7 +354,11 @@ $('homeNew').onclick = () => {
   $<HTMLInputElement>('homeNewName').focus();
 };
 $('homeNewOk').onclick = async () => {
-  if (await newFolderFrom($<HTMLInputElement>('homeNewName'), $('homeNewRow'))) renderFolders();
+  const f = await newFolderFrom($<HTMLInputElement>('homeNewName'), $('homeNewRow'));
+  if (!f) return;
+  renderFolders();
+  await openFolder(f, 'orig');
+  toast('Agora adicione as fotos da cliente');
 };
 $<HTMLInputElement>('homeNewName').onkeydown = (e) => e.key === 'Enter' && $('homeNewOk').click();
 
@@ -394,48 +410,258 @@ async function renderFolders() {
     : '';
 }
 
+// ———— Pasta aberta: galeria (originais / prontas), seleção e carrossel
 let sheetFolder: Folder | null = null;
+let sheetTab: 'orig' | 'done' | 'car' = 'orig';
+let sheetPhotos: SavedPhoto[] = [];
+let selecting = false;
+const selected = new Set<string>();
+let folderCtx: { folderId: string; photoId: string } | null = null;
 const sheetUrls: string[] = [];
-async function openFolder(f: Folder) {
+const isOrig = (p: SavedPhoto) => p.kind === 'original';
+const blobUrl = (b: Blob) => {
+  const u = URL.createObjectURL(b);
+  sheetUrls.push(u);
+  return u;
+};
+const plural = (n: number, one: string, many: string) => (n === 1 ? `1 ${one}` : `${n} ${many}`);
+
+async function openFolder(f: Folder, tab?: typeof sheetTab) {
+  if (sheetFolder?.id !== f.id) resetCarousel();
   sheetFolder = f;
-  const photos = await photosIn(f.id);
-  sheetUrls.splice(0).forEach((u) => URL.revokeObjectURL(u));
-  $('sheetTitle').textContent = f.name;
-  const size = photos.reduce((a, p) => a + p.blob.size, 0);
-  $('sheetInfo').textContent = `${photos.length === 1 ? '1 foto' : `${photos.length} fotos`} · ${fmtBytes(size)}`;
-  const grid = $('sheetGrid');
-  grid.replaceChildren();
-  $('sheetEmpty').hidden = photos.length > 0;
-  $<HTMLButtonElement>('sheetShare').disabled = !photos.length;
-  $<HTMLButtonElement>('sheetZip').disabled = !photos.length;
-  $('sheetShare').hidden = !(isMobile() && 'canShare' in navigator);
-  for (const ph of photos) {
-    const card = document.createElement('div');
-    card.className = 'recent-card';
-    const img = document.createElement('img');
-    const u = URL.createObjectURL(ph.thumb ?? ph.blob);
-    sheetUrls.push(u);
-    img.src = u;
-    img.alt = ph.name;
-    const del = document.createElement('button');
-    del.className = 'recent-del';
-    del.setAttribute('aria-label', `Apagar ${ph.name}`);
-    del.innerHTML = '<svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M6 6l12 12M18 6L6 18"/></svg>';
-    del.onclick = async () => {
-      if (!confirm(`Apagar "${ph.name}" desta pasta?`)) return;
-      await deletePhoto(ph.id);
-      openFolder(f);
-      renderFolders();
-    };
-    card.append(img, del);
-    grid.append(card);
-  }
+  if (tab) sheetTab = tab;
+  selecting = false;
+  selected.clear();
+  await loadSheet();
   const sh = $('folderSheet');
   if (sh.hidden) {
     sh.hidden = false;
     sh.classList.remove('is-closing');
   }
 }
+async function loadSheet() {
+  if (!sheetFolder) return;
+  sheetPhotos = await photosIn(sheetFolder.id);
+  sheetUrls.splice(0).forEach((u) => URL.revokeObjectURL(u));
+  $('sheetTitle').textContent = sheetFolder.name;
+  const size = sheetPhotos.reduce((a, p) => a + p.blob.size, 0);
+  const no = sheetPhotos.filter(isOrig).length;
+  const nd = sheetPhotos.length - no;
+  $('sheetInfo').textContent = `${plural(no, 'foto para editar', 'fotos para editar')} · ${plural(nd, 'pronta', 'prontas')} · ${fmtBytes(size)}`;
+  renderSheetTab();
+}
+function renderSheetTab() {
+  const origs = sheetPhotos.filter(isOrig);
+  const done = sheetPhotos.filter((p) => !isOrig(p));
+  const edited = origs.filter((p) => p.editedAt).length;
+  const tabs: [typeof sheetTab, string][] = [
+    ['orig', `Para editar (${edited}/${origs.length})`],
+    ['done', `Prontas (${done.length})`],
+    ['car', 'Carrossel'],
+  ];
+  const tb = $('sheetTabs');
+  tb.replaceChildren();
+  for (const [id, label] of tabs) {
+    const b = document.createElement('button');
+    b.textContent = label;
+    b.classList.toggle('is-on', id === sheetTab);
+    b.onclick = () => {
+      sheetTab = id;
+      selecting = false;
+      selected.clear();
+      renderSheetTab();
+    };
+    tb.append(b);
+  }
+  $('paneGallery').hidden = sheetTab === 'car';
+  $('paneCar').hidden = sheetTab !== 'car';
+  if (sheetTab === 'car') {
+    renderCarousel();
+    return;
+  }
+  const list = sheetTab === 'orig' ? origs : done;
+  // barra de ações
+  const bar = $('galleryBar');
+  bar.replaceChildren();
+  const btn = (cls: string, label: string, fn: () => void, disabled = false) => {
+    const b = document.createElement('button');
+    b.className = cls;
+    b.textContent = label;
+    b.disabled = disabled;
+    b.onclick = fn;
+    bar.append(b);
+    return b;
+  };
+  if (selecting) {
+    btn('primary-btn danger-btn', `Excluir (${selected.size})`, deleteSelected, !selected.size);
+    btn('ghost-btn', selected.size === list.length ? 'Desmarcar todas' : 'Marcar todas', () => {
+      if (selected.size === list.length) selected.clear();
+      else list.forEach((p) => selected.add(p.id));
+      renderSheetTab();
+    });
+    btn('link-btn', 'Cancelar', () => {
+      selecting = false;
+      selected.clear();
+      renderSheetTab();
+    });
+  } else if (sheetTab === 'orig') {
+    btn('primary-btn', '+ Adicionar fotos', () => $<HTMLInputElement>('folderFiles').click());
+    if (list.length) btn('ghost-btn', 'Selecionar', () => ((selecting = true), renderSheetTab()));
+  } else {
+    if (isMobile() && 'canShare' in navigator) btn('primary-btn', 'Salvar no celular', () => shareFiles(done), !done.length);
+    btn('ghost-btn', 'Baixar tudo em ZIP', () => zipFiles(done, sheetFolder!.name), !done.length);
+    if (list.length) btn('ghost-btn', 'Selecionar', () => ((selecting = true), renderSheetTab()));
+  }
+  // galeria
+  const grid = $('sheetGrid');
+  grid.replaceChildren();
+  grid.classList.toggle('is-selecting', selecting);
+  for (const ph of list) {
+    const card = document.createElement('button');
+    card.type = 'button';
+    card.className = 'gal-card' + (selected.has(ph.id) ? ' is-sel' : '');
+    const img = document.createElement('img');
+    const tb2 = isOrig(ph) ? (ph.thumbEdited ?? ph.thumb) : ph.thumb;
+    img.src = blobUrl(tb2 ?? ph.blob);
+    img.alt = ph.name;
+    img.loading = 'lazy';
+    card.append(img);
+    if (isOrig(ph)) {
+      const badge = document.createElement('span');
+      badge.className = 'gal-badge' + (ph.editedAt ? ' is-done' : ph.state ? ' is-wip' : '');
+      badge.textContent = ph.editedAt ? 'Editada' : ph.state ? 'Em edição' : 'A editar';
+      card.append(badge);
+    } else if (ph.bw) {
+      const badge = document.createElement('span');
+      badge.className = 'gal-badge';
+      badge.textContent = 'P&B';
+      card.append(badge);
+    }
+    if (selecting) {
+      const chk = document.createElement('span');
+      chk.className = 'gal-check';
+      chk.innerHTML = '<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12l5 5 9-10"/></svg>';
+      card.append(chk);
+    }
+    card.setAttribute('aria-label', selecting ? `Marcar ${ph.name}` : isOrig(ph) ? `Editar ${ph.name}` : ph.name);
+    card.onclick = () => {
+      if (selecting) {
+        if (selected.has(ph.id)) selected.delete(ph.id);
+        else selected.add(ph.id);
+        renderSheetTab();
+      } else if (isOrig(ph)) editOriginal(ph);
+      else {
+        selecting = true;
+        selected.add(ph.id);
+        renderSheetTab();
+      }
+    };
+    grid.append(card);
+  }
+  const empty = $('sheetEmpty');
+  empty.hidden = list.length > 0;
+  empty.textContent =
+    sheetTab === 'orig'
+      ? 'Adicione aqui as fotos da cliente que vocês vão editar. Depois é só tocar em cada uma para editar.'
+      : 'Ainda não tem fotos prontas. Ao exportar, escolha esta pasta em "Guardar em pasta".';
+}
+
+async function deleteSelected() {
+  if (!selected.size) return;
+  if (!confirm(`Excluir ${plural(selected.size, 'foto', 'fotos')} desta pasta? Não dá para desfazer.`)) return;
+  for (const id of selected) await deletePhoto(id);
+  carItems = carItems.filter((c) => !selected.has(c.id));
+  toast(`${plural(selected.size, 'foto excluída', 'fotos excluídas')}`);
+  selecting = false;
+  selected.clear();
+  await loadSheet();
+  renderFolders();
+}
+
+$('folderFiles').onchange = async () => {
+  const input = $<HTMLInputElement>('folderFiles');
+  const files = [...(input.files ?? [])].filter((f) => f.type.startsWith('image/') || /\.(heic|heif)$/i.test(f.name));
+  input.value = '';
+  if (!sheetFolder || !files.length) return;
+  const f = sheetFolder;
+  let n = 0;
+  for (const file of files) {
+    n++;
+    toast(`Adicionando ${n} de ${files.length}…`);
+    try {
+      await savePhoto(f.id, file.name, file, await makeThumb(file), { kind: 'original' });
+    } catch (err) {
+      console.warn(err);
+    }
+  }
+  toast(`${plural(files.length, 'foto adicionada', 'fotos adicionadas')} à pasta`);
+  sheetTab = 'orig';
+  await loadSheet();
+  renderFolders();
+};
+
+async function editOriginal(ph: SavedPhoto) {
+  let bmp: ImageBitmap;
+  try {
+    bmp = await createImageBitmap(ph.blob, { imageOrientation: 'from-image' } as ImageBitmapOptions);
+  } catch {
+    toast('Não consegui abrir essa foto (HEIC só abre no Safari)');
+    return;
+  }
+  if (saveTimer || thumbWanted) await saveNow();
+  closeSheet();
+  fileName = ph.name.replace(/\.[^.]+$/, '') || 'foto';
+  setImage(bmp, bmp.width, bmp.height);
+  currentId = null;
+  if (ph.state) {
+    restore({ state: ph.state as EditState, mask: null });
+    for (const [c, b] of [[maskS, ph.maskS], [maskB, ph.maskB]] as const) {
+      if (!b) continue;
+      const m = await createImageBitmap(b);
+      const ctx = c.getContext('2d')!;
+      ctx.clearRect(0, 0, c.width, c.height);
+      ctx.drawImage(m, 0, 0, c.width, c.height);
+    }
+    maskVer++;
+    renderer.setMask(maskS, maskB);
+    renderer.setLut(getLut(state.filter));
+    history.reset(snapshot());
+    updateHistoryButtons();
+  }
+  folderCtx = { folderId: ph.folderId, photoId: ph.id };
+  savedMask = null;
+  lastThumb = ph.thumbEdited ?? null;
+  localStorage.setItem('rizzo.lastFolder', ph.folderId);
+  fillFolderSelect();
+  const origs = sheetPhotos.filter(isOrig);
+  const idx = origs.findIndex((p) => p.id === ph.id);
+  toast(`Foto ${idx + 1} de ${origs.length} da pasta "${sheetFolder?.name ?? ''}"`);
+}
+
+async function shareFiles(list: SavedPhoto[] | File[]) {
+  const files = list.map((p) => (p instanceof File ? p : new File([p.blob], p.name, { type: p.blob.type })));
+  try {
+    if (navigator.canShare?.({ files })) {
+      await navigator.share({ files });
+      toast('Escolha "Salvar imagens" para ir para as fotos do celular');
+      return;
+    }
+  } catch (err) {
+    if ((err as Error).name === 'AbortError') return;
+  }
+  toast('Este celular não deixa mandar tudo de uma vez. Use o ZIP.');
+}
+async function zipFiles(list: { name: string; blob: Blob; created: number }[], name: string) {
+  toast('Montando o ZIP…');
+  try {
+    const zip = await makeZip(list.map((p) => ({ name: p.name, blob: p.blob, date: p.created })));
+    download(zip, `${safeName(name)}.zip`);
+    toast(`ZIP pronto: ${plural(list.length, 'foto', 'fotos')}`);
+  } catch (err) {
+    toast(`Erro ao montar o ZIP: ${(err as Error).message}`);
+  }
+}
+
 function closeSheet() {
   const sh = $('folderSheet');
   if (sh.hidden) return;
@@ -455,51 +681,304 @@ function download(blob: Blob, name: string) {
   a.click();
   setTimeout(() => URL.revokeObjectURL(a.href), 8000);
 }
-$('sheetZip').onclick = async () => {
-  if (!sheetFolder) return;
-  const btn = $<HTMLButtonElement>('sheetZip');
-  btn.disabled = true;
-  const label = btn.textContent;
-  btn.textContent = 'Montando ZIP…';
-  try {
-    const photos = await photosIn(sheetFolder.id);
-    const zip = await makeZip(photos.map((p) => ({ name: p.name, blob: p.blob, date: p.created })));
-    download(zip, `${safeName(sheetFolder.name)}.zip`);
-    toast(`ZIP pronto: ${photos.length} fotos`);
-  } catch (err) {
-    toast(`Erro ao montar o ZIP: ${(err as Error).message}`);
-  } finally {
-    btn.disabled = false;
-    btn.textContent = label;
-  }
-};
-$('sheetShare').onclick = async () => {
-  if (!sheetFolder) return;
-  const photos = await photosIn(sheetFolder.id);
-  const files = photos.map((p) => new File([p.blob], p.name, { type: p.blob.type }));
-  try {
-    if (navigator.canShare?.({ files })) {
-      await navigator.share({ files });
-      toast('Escolha "Salvar imagens" para ir para as fotos do celular');
-      return;
-    }
-  } catch (err) {
-    if ((err as Error).name === 'AbortError') return;
-  }
-  toast('Este celular não deixa mandar tudo de uma vez. Use o ZIP.');
-};
 $('sheetDelete').onclick = async () => {
   if (!sheetFolder) return;
   if (!confirm(`Apagar a pasta "${sheetFolder.name}" e todas as fotos dela? Não dá para desfazer.`)) return;
   await deleteFolder(sheetFolder.id);
   if (localStorage.getItem('rizzo.lastFolder') === sheetFolder.id) localStorage.removeItem('rizzo.lastFolder');
+  if (folderCtx?.folderId === sheetFolder.id) folderCtx = null;
   closeSheet();
   renderFolders();
   toast('Pasta apagada');
 };
 
+// ———— Carrossel
+let carItems: CarItem[] = [];
+let carLayout: Layout = 'one';
+let carStyle: 'color' | 'bw' | 'all' = 'all';
+let carMargin = false;
+const carImgs = new Map<string, HTMLCanvasElement>();
+let carCells: Cell[] = [];
+let carSlides = 1;
+const PREV = 0.26; // escala da prévia
+function resetCarousel() {
+  carItems = [];
+  carImgs.clear();
+}
+async function carImage(ph: SavedPhoto) {
+  let c = carImgs.get(ph.id);
+  if (c) return c;
+  const bmp = await createImageBitmap(ph.blob, { imageOrientation: 'from-image' } as ImageBitmapOptions);
+  const k = Math.min(1, 2200 / Math.max(bmp.width, bmp.height));
+  c = document.createElement('canvas');
+  c.width = Math.round(bmp.width * k);
+  c.height = Math.round(bmp.height * k);
+  const x = c.getContext('2d')!;
+  x.imageSmoothingQuality = 'high';
+  x.drawImage(bmp, 0, 0, c.width, c.height);
+  bmp.close();
+  carImgs.set(ph.id, c);
+  return c;
+}
+function carCandidates() {
+  const done = sheetPhotos.filter((p) => !isOrig(p));
+  if (carStyle === 'bw') return done.filter((p) => p.bw);
+  if (carStyle === 'color') return done.filter((p) => !p.bw);
+  return done;
+}
+async function ensureBwFlags() {
+  // descobre quais prontas já são preto e branco (só uma vez por foto)
+  for (const p of sheetPhotos) {
+    if (isOrig(p) || p.bw !== undefined) continue;
+    p.bw = await isGrayscale(p.thumb ?? p.blob);
+    await putPhoto(p);
+  }
+}
+async function makeBwVersions() {
+  if (!sheetFolder) return;
+  const color = sheetPhotos.filter((p) => !isOrig(p) && !p.bw).slice(0, 10);
+  if (!color.length) {
+    toast('Ainda não tem fotos prontas para transformar em P&B');
+    return;
+  }
+  let n = 0;
+  for (const p of color) {
+    toast(`Criando preto e branco ${++n} de ${color.length}…`);
+    const bw = await toBlackWhite(p.blob);
+    const name = p.name.replace(/(\.[^.]+)$/, '-pb.jpg').replace(/\.(png|webp)-pb\.jpg$/, '-pb.jpg');
+    await savePhoto(sheetFolder.id, name.endsWith('.jpg') ? name : `${name}-pb.jpg`, bw, await makeThumb(bw), { kind: 'edited', bw: true });
+  }
+  toast(`${plural(color.length, 'foto em P&B guardada', 'fotos em P&B guardadas')} na pasta`);
+  await loadSheet();
+  renderFolders();
+}
+async function autoPick() {
+  await ensureBwFlags();
+  if (carStyle === 'bw' && !carCandidates().length) {
+    await makeBwVersions();
+    sheetTab = 'car';
+  }
+  const list = carCandidates();
+  if (!list.length) {
+    toast('Não tem fotos prontas nessa pasta ainda');
+    return;
+  }
+  const max = carLayout === 'pano' ? 5 : 10;
+  carItems = list.slice(0, max).map((p) => ({ id: p.id, ox: 0, oy: 0 }));
+  if (carStyle === 'all') {
+    // misto: intercala cor e P&B
+    const c = list.filter((p) => !p.bw),
+      b = list.filter((p) => p.bw);
+    const mix: SavedPhoto[] = [];
+    for (let i = 0; mix.length < Math.min(max, list.length); i++) {
+      if (c[i]) mix.push(c[i]);
+      if (b[i] && mix.length < max) mix.push(b[i]);
+      if (!c[i] && !b[i]) break;
+    }
+    carItems = mix.map((p) => ({ id: p.id, ox: 0, oy: 0 }));
+  }
+  renderCarousel();
+}
+async function renderCarousel() {
+  await ensureBwFlags();
+  // controles
+  const chips = (el: string, opts: [string, string][], cur: string, set: (v: string) => void) => {
+    const box = $(el);
+    box.replaceChildren();
+    for (const [id, label] of opts) {
+      const b = document.createElement('button');
+      b.textContent = label;
+      b.classList.toggle('is-on', id === cur);
+      b.onclick = () => {
+        set(id);
+        renderCarousel();
+      };
+      box.append(b);
+    }
+  };
+  chips('carStyle', [['all', 'Misto'], ['color', 'Colorido'], ['bw', 'Preto e branco']], carStyle, (v) => (carStyle = v as typeof carStyle));
+  chips('carLayout', LAYOUTS.map((l) => [l.id, l.label] as [string, string]), carLayout, (v) => (carLayout = v as Layout));
+  $<HTMLInputElement>('carMargin').checked = carMargin;
+
+  // escolher fotos
+  const cand = carCandidates();
+  const pick = $('carPick');
+  pick.replaceChildren();
+  $('carBwMake').hidden = !(carStyle === 'bw' && !cand.length);
+  for (const ph of cand) {
+    const idx = carItems.findIndex((c) => c.id === ph.id);
+    const b = document.createElement('button');
+    b.type = 'button';
+    b.className = 'gal-card' + (idx >= 0 ? ' is-sel' : '');
+    const img = document.createElement('img');
+    img.src = blobUrl(ph.thumb ?? ph.blob);
+    img.alt = ph.name;
+    b.append(img);
+    if (idx >= 0) {
+      const n = document.createElement('span');
+      n.className = 'gal-num';
+      n.textContent = String(idx + 1);
+      b.append(n);
+    }
+    b.onclick = () => {
+      if (idx >= 0) carItems.splice(idx, 1);
+      else if (carItems.length < 20) carItems.push({ id: ph.id, ox: 0, oy: 0 });
+      renderCarousel();
+    };
+    pick.append(b);
+  }
+  $('carPickEmpty').hidden = cand.length > 0;
+
+  // ordem
+  const order = $('carOrder');
+  order.replaceChildren();
+  carItems.forEach((it, i) => {
+    const ph = sheetPhotos.find((p) => p.id === it.id);
+    if (!ph) return;
+    const el = document.createElement('div');
+    el.className = 'car-chip';
+    const img = document.createElement('img');
+    img.src = blobUrl(ph.thumb ?? ph.blob);
+    img.alt = '';
+    const left = document.createElement('button');
+    left.className = 'car-move';
+    left.setAttribute('aria-label', 'Mover para trás');
+    left.textContent = '‹';
+    left.disabled = i === 0;
+    left.onclick = () => {
+      [carItems[i - 1], carItems[i]] = [carItems[i], carItems[i - 1]];
+      renderCarousel();
+    };
+    const right = document.createElement('button');
+    right.className = 'car-move';
+    right.setAttribute('aria-label', 'Mover para frente');
+    right.textContent = '›';
+    right.disabled = i === carItems.length - 1;
+    right.onclick = () => {
+      [carItems[i + 1], carItems[i]] = [carItems[i], carItems[i + 1]];
+      renderCarousel();
+    };
+    const num = document.createElement('span');
+    num.textContent = String(i + 1);
+    el.append(left, img, num, right);
+    order.append(el);
+  });
+  $('carOrderWrap').hidden = !carItems.length;
+  $<HTMLButtonElement>('carShare').disabled = !carItems.length;
+  $<HTMLButtonElement>('carZip').disabled = !carItems.length;
+  $<HTMLButtonElement>('carSave').disabled = !carItems.length;
+  $('carShare').hidden = !(isMobile() && 'canShare' in navigator);
+  await drawCarPreview();
+}
+async function drawCarPreview() {
+  const prev = $('carPreview');
+  for (const it of carItems) {
+    const ph = sheetPhotos.find((p) => p.id === it.id);
+    if (ph) await carImage(ph);
+  }
+  const lay = layoutCells(carItems, carLayout, carMargin ? 36 : 0);
+  carCells = lay.cells;
+  carSlides = carItems.length ? lay.slides : 0;
+  prev.replaceChildren();
+  $('carCount').textContent = carSlides ? plural(carSlides, 'slide', 'slides') : '';
+  for (let i = 0; i < carSlides; i++) {
+    const c = renderSlide(i, carCells, carImgs, '#ffffff', PREV * (window.devicePixelRatio || 1));
+    c.className = 'car-slide';
+    c.dataset.slide = String(i);
+    c.style.width = `${SLIDE_W * PREV}px`;
+    c.style.height = `${SLIDE_H * PREV}px`;
+    c.addEventListener('pointerdown', (e) => carDrag(e, i, c));
+    prev.append(c);
+  }
+}
+function redrawSlides() {
+  $('carPreview')
+    .querySelectorAll<HTMLCanvasElement>('canvas')
+    .forEach((c) => {
+      const i = Number(c.dataset.slide);
+      const n = renderSlide(i, carCells, carImgs, '#ffffff', PREV * (window.devicePixelRatio || 1));
+      c.getContext('2d')!.drawImage(n, 0, 0);
+    });
+}
+// arrastar dentro do slide reposiciona a foto
+function carDrag(e: PointerEvent, slide: number, canvas: HTMLCanvasElement) {
+  if (!$<HTMLInputElement>('carPos').checked) return;
+  const r = canvas.getBoundingClientRect();
+  const k = SLIDE_W / r.width;
+  const px = slide * SLIDE_W + (e.clientX - r.left) * k;
+  const py = (e.clientY - r.top) * k;
+  const cell = carCells.find((c) => px >= c.x && px <= c.x + c.w && py >= c.y && py <= c.y + c.h);
+  if (!cell) return;
+  const img = carImgs.get(cell.item.id);
+  if (!img) return;
+  e.preventDefault();
+  canvas.setPointerCapture(e.pointerId);
+  const s = Math.max(cell.w / img.width, cell.h / img.height);
+  const ex = img.width * s - cell.w,
+    ey = img.height * s - cell.h;
+  const o0 = { x: cell.item.ox, y: cell.item.oy };
+  const x0 = e.clientX,
+    y0 = e.clientY;
+  let raf2 = 0;
+  const move = (ev: PointerEvent) => {
+    const dx = (ev.clientX - x0) * k,
+      dy = (ev.clientY - y0) * k;
+    if (ex > 1) cell.item.ox = Math.max(-1, Math.min(1, o0.x - (2 * dx) / ex));
+    if (ey > 1) cell.item.oy = Math.max(-1, Math.min(1, o0.y - (2 * dy) / ey));
+    if (!raf2) raf2 = requestAnimationFrame(() => ((raf2 = 0), redrawSlides()));
+  };
+  const up = () => {
+    canvas.removeEventListener('pointermove', move);
+    canvas.removeEventListener('pointerup', up);
+    canvas.removeEventListener('pointercancel', up);
+  };
+  canvas.addEventListener('pointermove', move);
+  canvas.addEventListener('pointerup', up);
+  canvas.addEventListener('pointercancel', up);
+}
+async function carFiles(): Promise<File[]> {
+  const files: File[] = [];
+  const base = safeName(sheetFolder?.name ?? 'carrossel');
+  for (let i = 0; i < carSlides; i++) {
+    const c = renderSlide(i, carCells, carImgs, '#ffffff', 1);
+    const b: Blob = await new Promise((r, j) => c.toBlob((x) => (x ? r(x) : j(new Error('falha'))), 'image/jpeg', 0.92));
+    files.push(new File([b], `${base}-carrossel-${String(i + 1).padStart(2, '0')}.jpg`, { type: 'image/jpeg' }));
+  }
+  return files;
+}
+$('carAuto').onclick = autoPick;
+$<HTMLInputElement>('carPos').onchange = (e) => $('carPreview').classList.toggle('is-pos', (e.target as HTMLInputElement).checked);
+$('carBwMake').onclick = async () => {
+  await makeBwVersions();
+  sheetTab = 'car';
+  renderSheetTab();
+};
+$<HTMLInputElement>('carMargin').onchange = (e) => {
+  carMargin = (e.target as HTMLInputElement).checked;
+  drawCarPreview();
+};
+$('carClear').onclick = () => {
+  carItems = [];
+  renderCarousel();
+};
+$('carShare').onclick = async () => shareFiles(await carFiles());
+$('carZip').onclick = async () => {
+  const files = await carFiles();
+  await zipFiles(files.map((f) => ({ name: f.name, blob: f, created: Date.now() })), `${sheetFolder?.name ?? 'carrossel'}-carrossel`);
+};
+$('carSave').onclick = async () => {
+  if (!sheetFolder) return;
+  const files = await carFiles();
+  const fid = sheetFolder.id;
+  const tmp = await createFolder(`${sheetFolder.name} · carrossel`);
+  for (const f of files) await savePhoto(tmp.id, f.name, f, await makeThumb(f), { kind: 'edited' });
+  void fid;
+  toast(`Carrossel guardado na pasta "${tmp.name}"`);
+  renderFolders();
+};
 async function goHome() {
   if (saveTimer || thumbWanted) await saveNow();
+  folderCtx = null;
   previewCanvas = null;
   original = null;
   currentId = null;
@@ -640,6 +1119,7 @@ function setImage(src: ImageBitmap | HTMLCanvasElement, w: number, h: number) {
   original = src;
   origW = w;
   origH = h;
+  folderCtx = null;
   state = defaultState();
   cropping = null;
   builtGeo = null;
@@ -1058,11 +1538,11 @@ $<HTMLInputElement>('cubeFile').onchange = async (e) => {
 
 // ———————————————————————————————— Painel: ajustes
 const sliders = new Map<AdjustKey, Slider>();
-function adjustSlider(key: AdjustKey, label: string, parent: string, opts: Partial<{ min: number; track: string; format: (v: number) => string }> = {}) {
+function adjustSlider(key: AdjustKey, label: string, parent: string, opts: Partial<{ min: number; max: number; track: string; format: (v: number) => string }> = {}) {
   const s = slider({
     label,
     min: opts.min ?? -100,
-    max: 100,
+    max: opts.max ?? 100,
     value: state.adjust[key],
     def: 0,
     track: opts.track,
@@ -1093,6 +1573,18 @@ adjustSlider('saturation', 'Saturação', 'color');
 adjustSlider('sharpen', 'Nitidez', 'effects', { min: 0 });
 adjustSlider('fade', 'Esmaecer', 'effects', { min: 0 });
 adjustSlider('vignette', 'Vinheta', 'effects');
+adjustSlider('soften', 'Suavizar (blur)', 'softFx', { min: 0 });
+adjustSlider('glow', 'Brilho difuso', 'softFx', { min: 0 });
+adjustSlider('motion', 'Movimento', 'motionFx', { min: 0 });
+adjustSlider('motionAngle', 'Direção do movimento', 'motionFx', { min: -90, max: 90, format: (v) => `${v}°` });
+$<HTMLInputElement>('motionBg').onchange = (e) => {
+  if (!previewCanvas) return;
+  state.adjust.motionBg = (e.target as HTMLInputElement).checked ? 1 : 0;
+  if (state.adjust.motionBg && !state.adjust.motion) state.adjust.motion = 45;
+  syncUI(true);
+  commit();
+  requestRender();
+};
 adjustSlider('grain', 'Quantidade', 'grain', { min: 0 });
 adjustSlider('grainSize', 'Tamanho do grão', 'grain', { min: 0 });
 adjustSlider('grainRough', 'Aspereza', 'grain', { min: 0 });
@@ -1617,6 +2109,8 @@ document.querySelectorAll<HTMLButtonElement>('.auto-btn').forEach((btn) => {
       if (btn.dataset.for === 'sun') {
         sun().behind = true;
         sunTool = 'move';
+      } else if (btn.dataset.for === 'motion') {
+        state.adjust.motionBg = 1;
       } else {
         state.blur.enabled = true;
         state.blur.shape = 'all';
@@ -2018,6 +2512,8 @@ overlay.addEventListener('pointerleave', () => {
 function syncUI(animate = false) {
   for (const [k, s] of sliders) s.set(state.adjust[k], animate);
   straight.set(state.geo.angle, animate);
+  $<HTMLInputElement>('motionBg').checked = !!state.adjust.motionBg;
+  $('motionBgBody').hidden = !state.adjust.motionBg;
   $('cropBody').hidden = !cropping;
   $('cropBtn').setAttribute('aria-pressed', String(!!cropping));
   $('ratioChips').querySelectorAll<HTMLElement>('button').forEach((b) => b.classList.toggle('is-on', b.dataset.ratio === state.geo.ratio));
@@ -2248,9 +2744,14 @@ $('doExport').onclick = async () => {
     }
     if (folderId) {
       const f = folders.find((x) => x.id === folderId);
-      await savePhoto(folderId, name, blob, thumb);
+      await savePhoto(folderId, name, blob, thumb, { kind: 'edited', bw: state.adjust.saturation <= -100 || undefined });
       closePop();
-      toast(`Guardada na pasta "${f?.name ?? ''}"`);
+      if (folderCtx && folderCtx.folderId === folderId) {
+        const ph = await getPhoto(folderCtx.photoId);
+        if (ph) await putPhoto({ ...ph, editedAt: Date.now() });
+        if (f) await openFolder(f, 'orig');
+        toast('Guardada! Escolha a próxima foto.');
+      } else toast(`Guardada na pasta "${f?.name ?? ''}"`);
       return;
     }
     // No celular: abre o menu de compartilhar, que tem "Salvar imagem" (vai para a galeria)

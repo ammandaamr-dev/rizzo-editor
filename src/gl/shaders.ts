@@ -131,7 +131,9 @@ export const COMPOSITE = /* glsl */ `#version 300 es
 precision highp float;
 in vec2 vUv;
 out vec4 o;
-uniform sampler2D uSharp, uMid, uFull, uMaskS, uMaskB;
+uniform sampler2D uSharp, uMid, uFull, uMaskS, uMaskB, uGlowTex;
+uniform float uSoften, uGlow, uMotion, uMotionBg;
+uniform vec2 uMotionDir;
 uniform bool uBlurOn, uInvert, uHasMask;
 uniform int uShape; // 0 radial, 1 linear, 2 tudo
 uniform vec2 uCenter;
@@ -285,6 +287,28 @@ void main() {
     vec3 mid = texture(uMid, vUv).rgb;
     vec3 full = texture(uFull, vUv).rgb;
     c = m < 0.5 ? mix(c, mid, m * 2.0) : mix(mid, full, m * 2.0 - 1.0);
+  }
+
+  // Desfoque de movimento: média ao longo de uma direção (como câmera ou objeto em movimento)
+  if (uMotion > 0.0) {
+    vec3 acc = vec3(0.0);
+    float wsum = 0.0;
+    for (int i = 0; i < 32; i++) {
+      float t = float(i) / 31.0 - 0.5;
+      float w = 1.0 - abs(t) * 0.8;
+      acc += texture(uSharp, vUv + uMotionDir * t).rgb * w;
+      wsum += w;
+    }
+    float mw = 1.0;
+    if (uMotionBg > 0.5 && uHasMask) mw = 1.0 - texture(uMaskS, vUv).a;
+    c = mix(c, acc / wsum, mw * smoothstep(0.0, 0.15, uMotion));
+  }
+  // Suavizar e brilho difuso (efeito sonho / Orton)
+  if (uSoften > 0.0 || uGlow > 0.0) {
+    vec3 gb = texture(uGlowTex, vUv).rgb;
+    c = mix(c, gb, uSoften * 0.85);
+    vec3 hl = gb * smoothstep(0.15, 0.9, dot(gb, LUMA));
+    c = 1.0 - (1.0 - c) * (1.0 - hl * uGlow * 1.25);
   }
 
   for (int k = 0; k < 4; k++) {

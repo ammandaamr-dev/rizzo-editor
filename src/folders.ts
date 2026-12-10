@@ -13,6 +13,14 @@ export interface SavedPhoto {
   created: number;
   blob: Blob;
   thumb: Blob | null;
+  kind?: 'original' | 'edited'; // original = foto da cliente para editar
+  bw?: boolean; // foto em preto e branco
+  // só para originais: edição guardada e se já foi exportada
+  state?: unknown;
+  maskS?: Blob | null;
+  maskB?: Blob | null;
+  editedAt?: number;
+  thumbEdited?: Blob | null;
 }
 
 const uid = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
@@ -39,13 +47,15 @@ export async function photosIn(folderId: string): Promise<SavedPhoto[]> {
   const all = ((await txs<SavedPhoto[]>('saved', 'readonly', (s) => s.index('folder').getAll(folderId))) ?? []) as SavedPhoto[];
   return all.sort((a, b) => b.created - a.created);
 }
-export async function savePhoto(folderId: string, name: string, blob: Blob, thumb: Blob | null) {
+export const putPhoto = (p: SavedPhoto) => txs('saved', 'readwrite', (s) => void s.put(p));
+export const getPhoto = (id: string) => txs<SavedPhoto>('saved', 'readonly', (s) => s.get(id));
+export async function savePhoto(folderId: string, name: string, blob: Blob, thumb: Blob | null, extra: Partial<SavedPhoto> = {}) {
   // evita nomes repetidos dentro da pasta
-  const used = new Set((await photosIn(folderId)).map((p) => p.name));
+  const used = new Set((await photosIn(folderId)).filter((p) => (p.kind ?? 'edited') === (extra.kind ?? 'edited')).map((p) => p.name));
   let n = name;
   const dot = name.lastIndexOf('.');
   for (let i = 2; used.has(n); i++) n = `${name.slice(0, dot)}-${i}${name.slice(dot)}`;
-  const p: SavedPhoto = { id: uid(), folderId, name: n, created: Date.now(), blob, thumb };
+  const p: SavedPhoto = { id: uid(), folderId, name: n, created: Date.now(), blob, thumb, ...extra };
   await txs('saved', 'readwrite', (s) => void s.put(p));
   return p;
 }
@@ -135,4 +145,64 @@ export async function makeZip(files: { name: string; blob: Blob; date: number }[
   end.setUint32(12, size, true);
   end.setUint32(16, offset, true);
   return new Blob([...parts, ...central, end.buffer], { type: 'application/zip' });
+}
+
+/** Miniatura pequena de uma imagem (para a galeria). */
+export async function makeThumb(blob: Blob, size = 360): Promise<Blob | null> {
+  try {
+    const bmp = await createImageBitmap(blob, { imageOrientation: 'from-image' } as ImageBitmapOptions);
+    const k = Math.min(1, size / Math.max(bmp.width, bmp.height));
+    const c = document.createElement('canvas');
+    c.width = Math.max(1, Math.round(bmp.width * k));
+    c.height = Math.max(1, Math.round(bmp.height * k));
+    c.getContext('2d')!.drawImage(bmp, 0, 0, c.width, c.height);
+    bmp.close();
+    return await new Promise((r) => c.toBlob(r, 'image/jpeg', 0.8));
+  } catch {
+    return null;
+  }
+}
+
+/** A foto é preto e branco? (olha a diferença entre os canais na miniatura) */
+export async function isGrayscale(blob: Blob): Promise<boolean> {
+  try {
+    const bmp = await createImageBitmap(blob);
+    const c = document.createElement('canvas');
+    c.width = 64;
+    c.height = 64;
+    const x = c.getContext('2d', { willReadFrequently: true })!;
+    x.drawImage(bmp, 0, 0, 64, 64);
+    bmp.close();
+    const d = x.getImageData(0, 0, 64, 64).data;
+    let sum = 0;
+    for (let i = 0; i < d.length; i += 4) sum += Math.max(d[i], d[i + 1], d[i + 2]) - Math.min(d[i], d[i + 1], d[i + 2]);
+    return sum / (d.length / 4) < 6;
+  } catch {
+    return false;
+  }
+}
+
+/** Versão preto e branco (luminância com um leve contraste de filme). */
+export async function toBlackWhite(blob: Blob): Promise<Blob> {
+  const bmp = await createImageBitmap(blob);
+  const c = document.createElement('canvas');
+  c.width = bmp.width;
+  c.height = bmp.height;
+  const x = c.getContext('2d', { willReadFrequently: true })!;
+  x.drawImage(bmp, 0, 0);
+  bmp.close();
+  const img = x.getImageData(0, 0, c.width, c.height);
+  const d = img.data;
+  const lut = new Uint8ClampedArray(256);
+  for (let i = 0; i < 256; i++) {
+    const v = i / 255;
+    const s = v * v * (3 - 2 * v); // curva S suave
+    lut[i] = Math.round((v * 0.55 + s * 0.45) * 255);
+  }
+  for (let i = 0; i < d.length; i += 4) {
+    const l = lut[Math.round(d[i] * 0.2126 + d[i + 1] * 0.7152 + d[i + 2] * 0.0722)];
+    d[i] = d[i + 1] = d[i + 2] = l;
+  }
+  x.putImageData(img, 0, 0);
+  return await new Promise((r, j) => c.toBlob((b) => (b ? r(b) : j(new Error('falha'))), 'image/jpeg', 0.95));
 }

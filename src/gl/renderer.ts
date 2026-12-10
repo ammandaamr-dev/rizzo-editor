@@ -36,6 +36,7 @@ export class Renderer {
   h = 1;
   private gradeKey = '';
   private blurKey = '';
+  private glowKey = '';
   /** Versões que entram nas chaves de cache */
   private curveVer = 0;
   private lutVer = 0;
@@ -261,6 +262,8 @@ export class Renderer {
     if (gk !== this.gradeKey) {
       this.gradeKey = gk;
       this.blurKey = '';
+      this.glowKey = '';
+      this.downDone.clear();
       this.draw(this.progs.grade, grade, (u) => {
         this.bind(0, this.src, u.uSrc);
         this.bind(1, this.curveTex, u.uCurve);
@@ -303,8 +306,29 @@ export class Renderer {
       full = this.targets.get('full')!;
     }
 
+    let glowT = grade;
+    if (a.soften > 0 || a.glow > 0) {
+      const gs = 0.012 * maxDim;
+      const gk2 = gs.toFixed(3);
+      if (gk2 !== this.glowKey || !this.targets.get('glow')) {
+        this.glowKey = gk2;
+        this.gaussian(grade, gs, 'glow');
+      }
+      glowT = this.targets.get('glow')!;
+    }
+
     this.draw(this.progs.comp, out, (u) => {
       this.bind(0, grade.tex, u.uSharp);
+      this.bind(5, glowT.tex, u.uGlowTex);
+      gl.uniform1f(u.uSoften, (a.soften ?? 0) / 100);
+      gl.uniform1f(u.uGlow, (a.glow ?? 0) / 100);
+      const mv = (a.motion ?? 0) / 100;
+      gl.uniform1f(u.uMotion, mv);
+      gl.uniform1f(u.uMotionBg, a.motionBg ?? 0);
+      const ang = ((a.motionAngle ?? 0) * Math.PI) / 180;
+      const len = mv * 0.09; // comprimento do rastro (fração da imagem)
+      const asp = this.w / this.h;
+      gl.uniform2f(u.uMotionDir, Math.cos(ang) * len, -Math.sin(ang) * len * asp);
       this.bind(1, mid.tex, u.uMid);
       this.bind(2, full.tex, u.uFull);
       this.bind(3, this.maskS, u.uMaskS);

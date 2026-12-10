@@ -20,6 +20,11 @@ export interface Adjust {
   grainSize: number; // 0..100
   grainRough: number; // 0..100
   grainColor: number; // 0..100
+  soften: number; // desfoque suave geral
+  glow: number; // brilho difuso (efeito sonho)
+  motion: number; // desfoque de movimento
+  motionAngle: number; // -90..90 graus
+  motionBg: number; // 1 = só no fundo (pessoas pintadas ficam nítidas)
 }
 
 export type AdjustKey = keyof Adjust;
@@ -82,6 +87,11 @@ export const DEFAULT_ADJUST: Adjust = {
   grainSize: 30,
   grainRough: 50,
   grainColor: 0,
+  soften: 0,
+  glow: 0,
+  motion: 0,
+  motionAngle: 0,
+  motionBg: 0,
 };
 
 export const IDENTITY_CURVE: Pt[] = [

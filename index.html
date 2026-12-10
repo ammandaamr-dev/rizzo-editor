@@ -164,6 +164,20 @@
             <div id="curves"></div>
             <div class="group-title">Efeitos</div>
             <div id="effects"></div>
+            <div class="group-title">Blur e movimento</div>
+            <div id="softFx"></div>
+            <div id="motionFx"></div>
+            <label class="switch-row">
+              <span>
+                <strong>Movimento só no fundo</strong>
+                <small>As pessoas ficam nítidas e o fundo ganha o rastro</small>
+              </span>
+              <input type="checkbox" class="switch" id="motionBg" />
+            </label>
+            <div class="motion-bg-body" id="motionBgBody" hidden>
+              <button class="primary-btn auto-btn" data-for="motion">Detectar pessoas</button>
+              <p class="hint" style="margin:6px 0 0">Para ajustar à mão, use o pincel na aba Desfoque.</p>
+            </div>
             <div class="group-title">Granulado</div>
             <div class="groups grain-styles" id="grainStyles"></div>
             <div id="grain"></div>
@@ -289,18 +303,55 @@
           </div>
           <button class="icon-btn" id="sheetClose" aria-label="Fechar"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M6 6l12 12M18 6L6 18"/></svg></button>
         </div>
-        <div class="sheet-actions">
-          <button class="primary-btn" id="sheetShare">Salvar no celular</button>
-          <button class="ghost-btn" id="sheetZip">Baixar tudo em ZIP</button>
-          <button class="link-btn danger" id="sheetDelete">Apagar pasta</button>
+        <div class="groups sheet-tabs" id="sheetTabs"></div>
+        <div class="sheet-body">
+          <div id="paneGallery">
+            <div class="sheet-actions" id="galleryBar"></div>
+            <div class="sheet-grid" id="sheetGrid"></div>
+            <p class="hint" id="sheetEmpty" hidden></p>
+          </div>
+          <div id="paneCar" hidden>
+            <p class="hint" style="margin-top:0">Monte o carrossel para o Instagram (4:5). Toque nas fotos para escolher, use ‹ › para mudar a ordem e arraste dentro da prévia para reposicionar cada foto.</p>
+            <div class="group-title">Estilo</div>
+            <div class="groups" id="carStyle"></div>
+            <div class="group-title">Formato</div>
+            <div class="groups" id="carLayout"></div>
+            <label class="switch-row">
+              <span><strong>Margem branca</strong><small>Borda branca em volta das fotos</small></span>
+              <input type="checkbox" class="switch" id="carMargin" />
+            </label>
+            <div class="sheet-actions">
+              <button class="primary-btn" id="carAuto">Escolher automático</button>
+              <button class="ghost-btn" id="carBwMake" hidden>Criar versões em P&amp;B</button>
+              <button class="link-btn" id="carClear">Limpar escolha</button>
+            </div>
+            <div class="group-title">Fotos prontas</div>
+            <div class="sheet-grid car-pick" id="carPick"></div>
+            <p class="hint" id="carPickEmpty" hidden>Nenhuma foto pronta nesse estilo. Em "Preto e branco", toque em "Escolher automático" para o app criar as versões P&amp;B e guardar na pasta.</p>
+            <div id="carOrderWrap" hidden>
+              <div class="group-title">Ordem</div>
+              <div class="car-order" id="carOrder"></div>
+            </div>
+            <div class="group-title">Prévia <span class="car-count" id="carCount"></span></div>
+            <div class="car-phone"><div class="car-preview" id="carPreview"></div></div>
+            <label class="switch-row">
+              <span><strong>Reposicionar fotos</strong><small>Ligue e arraste dentro de cada slide para ajustar o enquadramento</small></span>
+              <input type="checkbox" class="switch" id="carPos" />
+            </label>
+            <div class="sheet-actions" style="margin-top:12px">
+              <button class="primary-btn" id="carShare">Salvar no celular</button>
+              <button class="ghost-btn" id="carZip">Baixar slides em ZIP</button>
+              <button class="ghost-btn" id="carSave">Guardar numa pasta</button>
+            </div>
+          </div>
         </div>
-        <div class="sheet-grid" id="sheetGrid"></div>
-        <p class="hint" id="sheetEmpty" hidden>Pasta vazia. Na hora de exportar, escolha esta pasta em "Guardar em pasta".</p>
+        <div class="sheet-foot"><button class="link-btn danger" id="sheetDelete">Apagar pasta</button></div>
       </div>
     </div>
 
     <div class="toast" id="toast" role="status" aria-live="polite"></div>
     <input type="file" id="file" accept="image/*" hidden />
+    <input type="file" id="folderFiles" accept="image/*" multiple hidden />
     <input type="file" id="cubeFile" accept=".cube" hidden />
     <script type="module" src="/src/main.ts"></script>
   </body>
