@@ -348,7 +348,9 @@ async function newFolderFrom(input: HTMLInputElement, row: HTMLElement) {
   return f;
 }
 $('popNewOk').onclick = () => newFolderFrom($<HTMLInputElement>('popNewName'), $('popNewRow'));
-$<HTMLInputElement>('popNewName').onkeydown = (e) => e.key === 'Enter' && $('popNewOk').click();
+$<HTMLInputElement>('popNewName').onkeydown = (e) => {
+  if (e.key === 'Enter') $('popNewOk').click();
+};
 $('newFolderMain').onclick = () => {
   $('homeNewRow').hidden = false;
   const inp = $<HTMLInputElement>('homeNewName');
@@ -366,7 +368,9 @@ $('homeNewOk').onclick = async () => {
   await openFolder(f, 'orig');
   toast('Agora adicione as fotos da cliente');
 };
-$<HTMLInputElement>('homeNewName').onkeydown = (e) => e.key === 'Enter' && $('homeNewOk').click();
+$<HTMLInputElement>('homeNewName').onkeydown = (e) => {
+  if (e.key === 'Enter') $('homeNewOk').click();
+};
 
 const folderUrls: string[] = [];
 async function renderFolders() {
@@ -2811,7 +2815,9 @@ $('stepCreate').onclick = async () => {
     btn.textContent = 'Criar pasta';
   }
 };
-$<HTMLInputElement>('stepName').onkeydown = (e) => e.key === 'Enter' && $('stepCreate').click();
+$<HTMLInputElement>('stepName').onkeydown = (e) => {
+  if (e.key === 'Enter') $('stepCreate').click();
+};
 $('open').onclick = () => (previewCanvas ? goHome() : fileInput.click());
 fileInput.onchange = () => {
   const f = fileInput.files?.[0];
