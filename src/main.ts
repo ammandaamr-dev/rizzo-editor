@@ -1,5 +1,6 @@
 import './style.css';
 import { setupGate } from './gate';
+import { DEFAULT_GEO, RATIOS, fitRatio, frameSize, geoMatrix, outSize, renderGeo, rotCrop, rotPoint, sameGeo, type Crop, type Geo } from './geo';
 import { putRecent, getRecent, deleteRecent, listRecent, daysLeft, newId, type RecentEntry } from './recent';
 setupGate();
 import { Renderer } from './gl/renderer';
@@ -252,6 +253,7 @@ async function openRecent(id: string) {
     const bmp = await createImageBitmap(e.image, { imageOrientation: 'from-image' } as ImageBitmapOptions);
     fileName = e.name;
     setImage(bmp, bmp.width, bmp.height);
+    restore({ state: e.state, mask: null });
     for (const [c, b] of [[maskS, e.maskS], [maskB, e.maskB]] as const) {
       if (!b) continue;
       const m = await createImageBitmap(b);
@@ -261,7 +263,6 @@ async function openRecent(id: string) {
     }
     maskVer++;
     renderer.setMask(maskS, maskB);
-    restore({ state: e.state, mask: null });
     renderer.setLut(getLut(state.filter));
     history.reset(snapshot());
     updateHistoryButtons();
@@ -371,8 +372,16 @@ function restore(s: { state: EditState; mask: ImageData | null }) {
   const legacy = (state as unknown as { sun?: Sun }).sun;
   if (!state.suns) state.suns = [legacy ?? { ...defaultState().suns[0] }];
   state.sunSel = Math.min(state.sunSel ?? 0, state.suns.length - 1);
+  state.adjust = { ...DEFAULT_ADJUST, ...state.adjust };
+  state.geo ??= clone(DEFAULT_GEO);
+  cropping = null;
+  applyGeo();
   const m = s.mask as unknown as { ver: number; s: ImageData; b: ImageData } | null;
   if (m) {
+    maskS.width = m.s.width;
+    maskS.height = m.s.height;
+    maskB.width = m.b.width;
+    maskB.height = m.b.height;
     maskS.getContext('2d')!.putImageData(m.s, 0, 0);
     maskB.getContext('2d')!.putImageData(m.b, 0, 0);
     maskVer = m.ver;
@@ -410,28 +419,11 @@ function setImage(src: ImageBitmap | HTMLCanvasElement, w: number, h: number) {
   original = src;
   origW = w;
   origH = h;
-  const max = Math.min(2048, renderer.maxTextureSize);
-  const s = Math.min(1, max / Math.max(w, h));
-  previewCanvas = document.createElement('canvas');
-  previewCanvas.width = Math.round(w * s);
-  previewCanvas.height = Math.round(h * s);
-  const pctx = previewCanvas.getContext('2d')!;
-  pctx.imageSmoothingQuality = 'high';
-  pctx.drawImage(src, 0, 0, previewCanvas.width, previewCanvas.height);
-  renderer.setImage(previewCanvas, previewCanvas.width, previewCanvas.height);
-
-  // máscaras
-  const ms = Math.min(1, 1024 / Math.max(w, h));
-  for (const c of [maskS, maskB]) {
-    c.width = Math.max(1, Math.round(w * ms));
-    c.height = Math.max(1, Math.round(h * ms));
-    c.getContext('2d')!.clearRect(0, 0, c.width, c.height);
-  }
-  maskVer++;
-  renderer.setMask(maskS, maskB);
-
-  autoStats = analyze(sampleImage(previewCanvas, previewCanvas.width, previewCanvas.height).data);
   state = defaultState();
+  cropping = null;
+  builtGeo = null;
+  for (const c of [maskS, maskB]) c.getContext('2d')!.clearRect(0, 0, c.width, c.height);
+  applyGeo();
   renderer.setLut(null);
   renderer.setCurves(curveBytes(state.curves));
   history.reset(snapshot());
@@ -449,6 +441,128 @@ function setImage(src: ImageBitmap | HTMLCanvasElement, w: number, h: number) {
   buildSunGrid();
   syncUI();
   requestRender();
+}
+
+// ———————————————————————————————— Recorte, giro, espelho
+let builtGeo: Geo | null = null;
+let cropping: Crop | null = null; // recorte em edição (a foto aparece inteira)
+const FULL: Crop = { x: 0, y: 0, w: 1, h: 1 };
+const viewGeo = (): Geo => (cropping ? { ...state.geo, crop: FULL } : state.geo);
+
+/** Refaz a foto de trabalho a partir da original com o recorte/giro atual. Máscaras acompanham. */
+function applyGeo() {
+  if (!original) return;
+  const g = clone(viewGeo());
+  if (builtGeo && previewCanvas && sameGeo(g, builtGeo)) return;
+  const out = outSize(g, origW, origH);
+  const max = Math.min(2048, renderer.maxTextureSize);
+  const s = Math.min(1, max / Math.max(out.w, out.h));
+  previewCanvas = renderGeo(original, origW, origH, g, Math.max(1, Math.round(out.w * s)), Math.max(1, Math.round(out.h * s)));
+  renderer.setImage(previewCanvas, previewCanvas.width, previewCanvas.height);
+
+  // máscaras do pincel: leva o que já foi pintado para o novo enquadramento
+  const ms = Math.min(1, 1024 / Math.max(out.w, out.h));
+  const mw = Math.max(1, Math.round(out.w * ms)), mh = Math.max(1, Math.round(out.h * ms));
+  for (const c of [maskS, maskB]) {
+    let old: HTMLCanvasElement | null = null;
+    if (builtGeo) {
+      old = document.createElement('canvas');
+      old.width = c.width;
+      old.height = c.height;
+      old.getContext('2d')!.drawImage(c, 0, 0);
+    }
+    c.width = mw;
+    c.height = mh;
+    const ctx = c.getContext('2d')!;
+    ctx.clearRect(0, 0, mw, mh);
+    if (old && builtGeo) {
+      const t = geoMatrix(g, origW, origH, mw, mh).multiply(geoMatrix(builtGeo, origW, origH, old.width, old.height).inverse());
+      ctx.setTransform(t);
+      ctx.drawImage(old, 0, 0);
+      ctx.setTransform(1, 0, 0, 1, 0, 0);
+    }
+  }
+  maskVer++;
+  renderer.setMask(maskS, maskB);
+  builtGeo = g;
+  autoStats = analyze(sampleImage(previewCanvas, previewCanvas.width, previewCanvas.height).data);
+  fit();
+  requestRender();
+}
+function geoCommitted() {
+  buildThumbBase();
+  buildSunGrid();
+  syncUI();
+  commit();
+}
+function mapPoints(f: (x: number, y: number) => [number, number], ang: (a: number) => number) {
+  for (const l of state.suns) [l.x, l.y] = f(l.x, l.y);
+  [state.blur.cx, state.blur.cy] = f(state.blur.cx, state.blur.cy);
+  let a = ang(state.blur.angle);
+  while (a > 90) a -= 180;
+  while (a < -90) a += 180;
+  state.blur.angle = a;
+}
+function rotateGeo() {
+  if (!previewCanvas) return;
+  const g = state.geo;
+  g.rot = ((g.rot + 90) % 360) as Geo['rot'];
+  g.crop = rotCrop(g.crop);
+  if (cropping) cropping = rotCrop(cropping);
+  mapPoints(rotPoint, (a) => a + 90);
+  applyGeo();
+  geoCommitted();
+}
+function flipGeo(h: boolean) {
+  if (!previewCanvas) return;
+  const g = state.geo;
+  if (h) g.flipH = !g.flipH;
+  else g.flipV = !g.flipV;
+  g.angle = -g.angle;
+  const fc = (c: Crop): Crop => (h ? { ...c, x: 1 - c.x - c.w } : { ...c, y: 1 - c.y - c.h });
+  g.crop = fc(g.crop);
+  if (cropping) cropping = fc(cropping);
+  mapPoints((x, y) => (h ? [1 - x, y] : [x, 1 - y]), (a) => -a);
+  applyGeo();
+  geoCommitted();
+}
+function startCrop() {
+  if (!previewCanvas || cropping) return;
+  cropping = { ...state.geo.crop };
+  // sol e desfoque ficam no lugar certo enquanto a foto aparece inteira
+  const c = cropping;
+  mapPoints((x, y) => [c.x + x * c.w, c.y + y * c.h], (a) => a);
+  applyGeo();
+  syncUI();
+}
+function endCrop(apply: boolean) {
+  if (!cropping) return;
+  const c = apply ? cropping : state.geo.crop;
+  const old = state.geo.crop;
+  if (apply) state.geo.crop = { ...cropping };
+  cropping = null;
+  void old;
+  mapPoints((x, y) => [(x - c.x) / c.w, (y - c.y) / c.h], (a) => a);
+  applyGeo();
+  if (apply) geoCommitted();
+  else syncUI();
+}
+function setRatio(id: string) {
+  if (!previewCanvas) return;
+  state.geo.ratio = id;
+  if (!cropping) startCrop();
+  const r = RATIOS.find((x) => x.id === id);
+  if (r && r.r !== null) {
+    const f = frameSize(state.geo, origW, origH);
+    const want = r.r === 0 ? (state.geo.rot % 180 ? origH / origW : origW / origH) : r.r;
+    cropping = fitRatio(want, f.w, f.h, cropping!);
+  }
+  syncUI();
+}
+function ratioValue(): number | null {
+  const r = RATIOS.find((x) => x.id === state.geo.ratio);
+  if (!r || r.r === null) return null;
+  return r.r === 0 ? (state.geo.rot % 180 ? origH / origW : origW / origH) : r.r;
 }
 
 function fit() {
@@ -519,6 +633,28 @@ function renderThumb(id: string) {
   c.getContext('2d')!.putImageData(out, 0, 0);
 }
 
+// ———————————————————————————————— Favoritos (guardados no aparelho)
+const favFilters = new Set<string>(load<string[]>('rizzo.favFilters', []));
+const favSuns = new Set<string>(load<string[]>('rizzo.favSuns', []));
+const HEART = '<svg viewBox="0 0 24 24" width="14" height="14"><path d="M12 20.5s-7.5-4.6-9.3-9.2C1.4 8 3.6 4.5 7.1 4.5c2 0 3.7 1.1 4.9 2.8 1.2-1.7 2.9-2.8 4.9-2.8 3.5 0 5.7 3.5 4.4 6.8-1.8 4.6-9.3 9.2-9.3 9.2z"/></svg>';
+function favButton(on: boolean, name: string, toggle: () => void) {
+  const f = document.createElement('span');
+  f.className = 'fav' + (on ? ' is-on' : '');
+  f.setAttribute('role', 'button');
+  f.tabIndex = 0;
+  f.setAttribute('aria-pressed', String(on));
+  f.setAttribute('aria-label', on ? `Tirar ${name} dos favoritos` : `Favoritar ${name}`);
+  f.innerHTML = HEART;
+  const go = (e: Event) => {
+    e.stopPropagation();
+    e.preventDefault();
+    toggle();
+  };
+  f.addEventListener('click', go);
+  f.addEventListener('keydown', (e) => (e.key === 'Enter' || e.key === ' ') && go(e));
+  return f;
+}
+
 // ———————————————————————————————— Painel: filtros
 const groupsEl = $('groups');
 const gridEl = $('filterGrid');
@@ -541,11 +677,13 @@ function allTiles(): Tile[] {
 }
 
 function buildGroups() {
-  const gs = ['Todos', ...GROUPS, ...(customLuts.length || presets.length ? ['Meus'] : [])];
+  if (activeGroup === 'Favoritos' && !favFilters.size) activeGroup = 'Todos';
+  const gs = ['Todos', ...(favFilters.size ? ['Favoritos'] : []), ...GROUPS, ...(customLuts.length || presets.length ? ['Meus'] : [])];
   groupsEl.innerHTML = '';
   for (const g of gs) {
     const b = document.createElement('button');
-    b.textContent = g;
+    if (g === 'Favoritos') b.innerHTML = `<span class="fav-ico">${HEART}</span>Favoritos`;
+    else b.textContent = g;
     b.classList.toggle('is-on', g === activeGroup);
     b.onclick = () => {
       activeGroup = g;
@@ -558,7 +696,11 @@ function buildGroups() {
 
 function buildGrid(animate = false) {
   gridEl.innerHTML = '';
-  const tiles = allTiles().filter((t) => activeGroup === 'Todos' || t.group === activeGroup || t.group === '*');
+  let tiles = allTiles().filter((t) =>
+    activeGroup === 'Favoritos' ? favFilters.has(t.id) : activeGroup === 'Todos' || t.group === activeGroup || t.group === '*',
+  );
+  // favoritos aparecem primeiro
+  tiles = [...tiles.filter((t) => t.kind === 'none'), ...tiles.filter((t) => t.kind !== 'none' && favFilters.has(t.id)), ...tiles.filter((t) => t.kind !== 'none' && !favFilters.has(t.id))];
   tiles.forEach((t, i) => {
     const b = document.createElement('button');
     b.className = 'filter';
@@ -581,6 +723,16 @@ function buildGrid(animate = false) {
     name.className = 'name';
     name.textContent = t.name;
     b.append(th, name);
+    if (t.kind !== 'none')
+      th.append(
+        favButton(favFilters.has(t.id), t.name, () => {
+          if (favFilters.has(t.id)) favFilters.delete(t.id);
+          else favFilters.add(t.id);
+          save('rizzo.favFilters', [...favFilters]);
+          buildGroups();
+          buildGrid();
+        }),
+      );
     b.onclick = () => pickTile(t);
     if (t.kind === 'preset') {
       b.oncontextmenu = (e) => {
@@ -720,7 +872,61 @@ adjustSlider('saturation', 'Saturação', 'color');
 adjustSlider('sharpen', 'Nitidez', 'effects', { min: 0 });
 adjustSlider('fade', 'Esmaecer', 'effects', { min: 0 });
 adjustSlider('vignette', 'Vinheta', 'effects');
-adjustSlider('grain', 'Granulação', 'effects', { min: 0 });
+adjustSlider('grain', 'Quantidade', 'grain', { min: 0 });
+adjustSlider('grainSize', 'Tamanho do grão', 'grain', { min: 0 });
+adjustSlider('grainRough', 'Aspereza', 'grain', { min: 0 });
+adjustSlider('grainColor', 'Grão colorido', 'grain', { min: 0 });
+const GRAIN_STYLES: { name: string; v: [number, number, number, number] }[] = [
+  { name: 'Nenhum', v: [0, 30, 50, 0] },
+  { name: 'Fino 100', v: [18, 12, 30, 0] },
+  { name: 'Filme 400', v: [35, 35, 55, 15] },
+  { name: 'Filme 800', v: [50, 50, 65, 25] },
+  { name: 'Alta 3200', v: [72, 70, 85, 35] },
+  { name: 'Polaroid', v: [28, 45, 25, 45] },
+  { name: 'P&B forte', v: [65, 55, 90, 0] },
+];
+for (const g of GRAIN_STYLES) {
+  const b = document.createElement('button');
+  b.textContent = g.name;
+  b.onclick = () => {
+    if (!previewCanvas) return;
+    [state.adjust.grain, state.adjust.grainSize, state.adjust.grainRough, state.adjust.grainColor] = g.v;
+    syncUI(true);
+    commit();
+    requestRender();
+  };
+  $('grainStyles').append(b);
+}
+
+// Recorte e posição
+const straight = slider({
+  label: 'Endireitar',
+  min: -45,
+  max: 45,
+  value: 0,
+  def: 0,
+  unit: '°',
+  onInput: (v) => {
+    if (!previewCanvas) return;
+    state.geo.angle = v;
+    applyGeo();
+  },
+  onCommit: () => previewCanvas && geoCommitted(),
+});
+$('straight').append(straight.el);
+$('rotBtn').onclick = rotateGeo;
+$('flipHBtn').onclick = () => flipGeo(true);
+$('flipVBtn').onclick = () => flipGeo(false);
+$('cropBtn').onclick = () => (cropping ? endCrop(true) : startCrop());
+$('cropDone').onclick = () => endCrop(true);
+$('cropCancel').onclick = () => endCrop(false);
+for (const r of RATIOS) {
+  const b = document.createElement('button');
+  b.textContent = r.label;
+  b.dataset.ratio = r.id;
+  b.onclick = () => setRatio(r.id);
+  $('ratioChips').append(b);
+}
 
 // Auto
 const autoBox = $('autoBox');
@@ -898,7 +1104,9 @@ setupSeg($('toolSeg'), 'data-tool', (v) => {
 const sunGrid = $('sunGrid');
 function buildSunGrid() {
   sunGrid.innerHTML = '';
-  for (const [id, p] of Object.entries(SUN_PRESETS)) {
+  const entries = Object.entries(SUN_PRESETS);
+  const ordered = [...entries.filter(([id]) => favSuns.has(id)), ...entries.filter(([id]) => !favSuns.has(id))];
+  for (const [id, p] of ordered) {
     const b = document.createElement('button');
     b.className = 'filter sun-tile';
     b.dataset.id = id;
@@ -916,7 +1124,16 @@ function buildSunGrid() {
     const w = p.warmth ?? 60, ro = p.rose ?? 0;
     const sz = 30 + (p.spread ?? 50) * 0.9;
     g.style.background = `radial-gradient(circle at ${x}% ${y}%, ${cssColor(w, ro, 0.95)} 0%, ${cssColor(w, ro, 0.45)} ${sz * 0.35}%, transparent ${sz}%)`;
-    th.append(c, g);
+    th.append(
+      c,
+      g,
+      favButton(favSuns.has(id), p.name, () => {
+        if (favSuns.has(id)) favSuns.delete(id);
+        else favSuns.add(id);
+        save('rizzo.favSuns', [...favSuns]);
+        buildSunGrid();
+      }),
+    );
     const name = document.createElement('span');
     name.className = 'name';
     name.textContent = p.name;
@@ -1234,6 +1451,26 @@ function geom() {
 function drawOverlay() {
   overlay.innerHTML = '';
   if (!previewCanvas) return;
+  if (cropping) {
+    const c = cropping;
+    const x = c.x * disp.w, y = c.y * disp.h, w = c.w * disp.w, h = c.h * disp.h;
+    const g = svg('g', { class: 'crop-ui' });
+    g.append(
+      svg('path', { class: 'crop-shade', 'fill-rule': 'evenodd', d: `M0 0H${disp.w}V${disp.h}H0Z M${x} ${y}V${y + h}H${x + w}V${y}Z` }),
+      svg('rect', { class: 'crop-rect', x, y, width: w, height: h, 'data-h': 'crop-move' }),
+    );
+    for (const k of [1, 2]) {
+      g.append(svg('line', { class: 'crop-third', x1: x + (w * k) / 3, y1: y, x2: x + (w * k) / 3, y2: y + h }));
+      g.append(svg('line', { class: 'crop-third', x1: x, y1: y + (h * k) / 3, x2: x + w, y2: y + (h * k) / 3 }));
+    }
+    for (const [id, cx, cy] of [['nw', x, y], ['ne', x + w, y], ['sw', x, y + h], ['se', x + w, y + h]] as const) {
+      g.append(svg('circle', { class: 'crop-handle', 'data-h': `crop-${id}`, cx, cy, r: 9 }));
+    }
+    overlay.append(g);
+    overlay.style.cursor = 'move';
+    overlay.style.pointerEvents = 'auto';
+    return;
+  }
   const g = svg('g', { class: 'shapes' });
   const { cx, cy, r, f, a, u } = geom();
   const shape = state.blur.shape;
@@ -1379,6 +1616,51 @@ overlay.addEventListener('pointerdown', (e) => {
   const g0 = geom();
   const b0 = { ...state.blur };
 
+  if (cropping) {
+    const c0 = { ...cropping };
+    const f = frameSize(state.geo, origW, origH);
+    const ratio = ratioValue(); // largura/altura em pixels
+    const MIN = 0.06;
+    const move = (ev: PointerEvent) => {
+      const pt = localPos(ev);
+      const nx = Math.min(1, Math.max(0, pt.x / disp.w)), ny = Math.min(1, Math.max(0, pt.y / disp.h));
+      if (!handle || handle === 'crop-move') {
+        const dx = (pt.x - start.x) / disp.w, dy = (pt.y - start.y) / disp.h;
+        cropping = { ...c0, x: Math.min(1 - c0.w, Math.max(0, c0.x + dx)), y: Math.min(1 - c0.h, Math.max(0, c0.y + dy)) };
+      } else {
+        const corner = handle.slice(5);
+        const ax = corner.includes('w') ? c0.x + c0.w : c0.x; // canto fixo
+        const ay = corner.includes('n') ? c0.y + c0.h : c0.y;
+        let w = Math.max(MIN, Math.abs(nx - ax));
+        let h = Math.max(MIN, Math.abs(ny - ay));
+        const maxW = corner.includes('w') ? ax : 1 - ax;
+        const maxH = corner.includes('n') ? ay : 1 - ay;
+        if (ratio) {
+          // mantém a proporção: h (normalizado) = w * fw / (ratio * fh)
+          const k = f.w / (ratio * f.h);
+          if (w * k > h) h = w * k;
+          else w = h / k;
+          if (w > maxW) (w = maxW), (h = w * k);
+          if (h > maxH) (h = maxH), (w = h / k);
+        } else {
+          w = Math.min(w, maxW);
+          h = Math.min(h, maxH);
+        }
+        cropping = { x: corner.includes('w') ? ax - w : ax, y: corner.includes('n') ? ay - h : ay, w, h };
+      }
+      drawOverlay();
+    };
+    const up = () => {
+      overlay.removeEventListener('pointermove', move);
+      overlay.removeEventListener('pointerup', up);
+      overlay.removeEventListener('pointercancel', up);
+    };
+    overlay.addEventListener('pointermove', move);
+    overlay.addEventListener('pointerup', up);
+    overlay.addEventListener('pointercancel', up);
+    return;
+  }
+
   if (selectFor) {
     selRect = { x0: start.x, y0: start.y, x1: start.x, y1: start.y };
     const move = (ev: PointerEvent) => {
@@ -1514,6 +1796,11 @@ overlay.addEventListener('pointerleave', () => {
 // ———————————————————————————————— Sincronizar UI com o estado
 function syncUI(animate = false) {
   for (const [k, s] of sliders) s.set(state.adjust[k], animate);
+  straight.set(state.geo.angle, animate);
+  $('cropBody').hidden = !cropping;
+  $('cropBtn').setAttribute('aria-pressed', String(!!cropping));
+  $('ratioChips').querySelectorAll<HTMLElement>('button').forEach((b) => b.classList.toggle('is-on', b.dataset.ratio === state.geo.ratio));
+  app.dataset.cropping = cropping ? 'on' : 'off';
   intensity.set(state.intensity, animate);
   autoAmount.set(state.auto.amount, animate);
   for (const k of ['amount', 'radius', 'feather', 'angle'] as const) blurSliders[k].set(state.blur[k], animate);
@@ -1549,6 +1836,7 @@ function syncUI(animate = false) {
 // ———————————————————————————————— Abas
 const tabsEl = document.querySelector('.tabs') as HTMLElement;
 function setTab(t: typeof tab) {
+  if (t !== 'adjust' && cropping) endCrop(true);
   tab = t;
   app.dataset.tab = t;
   tabsEl.querySelectorAll<HTMLElement>('button').forEach((b) => {
@@ -1589,7 +1877,11 @@ $('redo').onclick = () => {
 $('reset').onclick = () => {
   if (!previewCanvas) return;
   state = defaultState();
+  cropping = null;
   for (const c of [maskS, maskB]) c.getContext('2d')!.clearRect(0, 0, c.width, c.height);
+  applyGeo();
+  buildThumbBase();
+  buildSunGrid();
   maskVer++;
   renderer.setMask(maskS, maskB);
   renderer.setLut(null);
@@ -1704,18 +1996,11 @@ $('doExport').onclick = async () => {
     const ex = new Renderer(c, true);
     // no celular a memória é menor: limita a 4096 px para não travar
     const lim = Math.min(ex.maxTextureSize, isMobile() ? 4096 : 8192, exportQ === 'small' ? 2048 : Infinity);
-    const s = Math.min(1, lim / Math.max(origW, origH));
-    const w = Math.round(origW * s), h = Math.round(origH * s);
-    let src: TexImageSource = original;
-    if (s < 1 || original instanceof HTMLCanvasElement) {
-      const tmp = document.createElement('canvas');
-      tmp.width = w;
-      tmp.height = h;
-      const tctx = tmp.getContext('2d')!;
-      tctx.imageSmoothingQuality = 'high';
-      tctx.drawImage(original, 0, 0, w, h);
-      src = tmp;
-    }
+    if (cropping) endCrop(true);
+    const out = outSize(state.geo, origW, origH);
+    const s = Math.min(1, lim / Math.max(out.w, out.h));
+    const w = Math.max(1, Math.round(out.w * s)), h = Math.max(1, Math.round(out.h * s));
+    const src: TexImageSource = renderGeo(original, origW, origH, state.geo, w, h);
     ex.setImage(src, w, h);
     ex.setCurves(curveBytes(state.curves));
     ex.setLut(getLut(state.filter));

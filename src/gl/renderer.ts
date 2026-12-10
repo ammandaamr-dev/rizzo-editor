@@ -320,7 +320,9 @@ export class Renderer {
       gl.uniform1f(u.uAngle, (b.angle * Math.PI) / 180);
       gl.uniform1f(u.uVignette, a.vignette / 100);
       gl.uniform1f(u.uGrain, a.grain / 100);
-      gl.uniform1f(u.uGrainScale, Math.max(1, maxDim / 1400));
+      gl.uniform1f(u.uGrainScale, Math.max(1, maxDim / 1400) * (0.4 + (a.grainSize ?? 30) * 0.02));
+      gl.uniform1f(u.uGrainRough, (a.grainRough ?? 50) / 100);
+      gl.uniform1f(u.uGrainColor, (a.grainColor ?? 0) / 100);
       gl.uniform1f(u.uShowMask, opts.showMask ?? 0);
       gl.uniform1f(u.uShowPeople, opts.showPeople ?? 0);
       const on = (s.suns ?? []).filter((l) => l.on).slice(0, 4);

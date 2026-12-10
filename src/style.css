@@ -1815,3 +1815,128 @@ body.is-locked .app {
     grid-template-columns: repeat(3, minmax(0, 1fr));
   }
 }
+
+/* ——— Recorte e posição ——— */
+.geo-tools {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 6px;
+  margin-bottom: 6px;
+}
+.geo-btn {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 5px;
+  padding: 10px 4px 8px;
+  border-radius: var(--r-md);
+  background: var(--surface-2);
+  box-shadow: inset 0 0 0 1px var(--line-soft);
+  color: var(--muted);
+  font-size: 11.5px;
+  transition: color 140ms ease, box-shadow 140ms ease, transform 140ms var(--ease-out);
+}
+.geo-btn:hover {
+  color: var(--text);
+}
+.geo-btn:active {
+  transform: scale(0.96);
+}
+.geo-btn[aria-pressed='true'] {
+  color: var(--accent);
+  box-shadow: inset 0 0 0 1px rgba(230, 192, 122, 0.55);
+  background: rgba(156, 20, 40, 0.18);
+}
+.crop-body[hidden] {
+  display: none;
+}
+.crop-body {
+  margin: 4px 0 8px;
+}
+.overlay .crop-shade {
+  fill: rgba(0, 0, 0, 0.58);
+  pointer-events: none;
+}
+.overlay .crop-rect {
+  fill: transparent;
+  stroke: #fbf3ea;
+  stroke-width: 1.5;
+  cursor: move;
+}
+.overlay .crop-third {
+  stroke: rgba(251, 243, 234, 0.35);
+  stroke-width: 1;
+  pointer-events: none;
+}
+.overlay .crop-handle {
+  fill: #fbf3ea;
+  stroke: rgba(0, 0, 0, 0.4);
+  stroke-width: 1;
+  filter: drop-shadow(0 1px 3px rgba(0, 0, 0, 0.6));
+}
+.overlay .crop-handle[data-h='crop-nw'],
+.overlay .crop-handle[data-h='crop-se'] {
+  cursor: nwse-resize;
+}
+.overlay .crop-handle[data-h='crop-ne'],
+.overlay .crop-handle[data-h='crop-sw'] {
+  cursor: nesw-resize;
+}
+
+/* ——— Favoritos ——— */
+.filter .thumb {
+  position: relative;
+}
+.fav {
+  position: absolute;
+  top: 4px;
+  right: 4px;
+  z-index: 2;
+  width: 24px;
+  height: 24px;
+  display: grid;
+  place-items: center;
+  border-radius: 50%;
+  background: rgba(8, 7, 7, 0.55);
+  backdrop-filter: blur(4px);
+  color: rgba(251, 243, 234, 0.9);
+  opacity: 0;
+  transition: opacity 140ms ease, transform 160ms var(--ease-out);
+  cursor: pointer;
+}
+.fav svg {
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 2;
+}
+.fav.is-on {
+  opacity: 1;
+  color: #e0455a;
+}
+.fav.is-on svg {
+  fill: currentColor;
+}
+.filter:hover .fav,
+.fav:focus-visible {
+  opacity: 1;
+}
+.fav:active {
+  transform: scale(0.85);
+}
+@media (hover: none) {
+  .fav {
+    opacity: 0.85;
+  }
+}
+.fav-ico {
+  display: inline-flex;
+  margin-right: 5px;
+  color: #e0455a;
+  vertical-align: -2px;
+}
+.fav-ico svg {
+  fill: currentColor;
+}
+.grain-styles {
+  margin-bottom: 6px;
+}

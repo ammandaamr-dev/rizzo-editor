@@ -1,5 +1,6 @@
 import type { Pt } from './color/lut';
 import { SUN_OFF, type Sun } from './color/sun';
+import { DEFAULT_GEO, type Geo } from './geo';
 
 export interface Adjust {
   exposure: number;
@@ -16,6 +17,9 @@ export interface Adjust {
   fade: number;
   vignette: number;
   grain: number;
+  grainSize: number; // 0..100
+  grainRough: number; // 0..100
+  grainColor: number; // 0..100
 }
 
 export type AdjustKey = keyof Adjust;
@@ -57,6 +61,7 @@ export interface EditState {
   auto: Auto;
   suns: Sun[]; // camadas de luz (até 4)
   sunSel: number; // camada sendo editada
+  geo: Geo; // recorte, giro, espelho
 }
 
 export const DEFAULT_ADJUST: Adjust = {
@@ -74,6 +79,9 @@ export const DEFAULT_ADJUST: Adjust = {
   fade: 0,
   vignette: 0,
   grain: 0,
+  grainSize: 30,
+  grainRough: 50,
+  grainColor: 0,
 };
 
 export const IDENTITY_CURVE: Pt[] = [
@@ -101,6 +109,7 @@ export function defaultState(): EditState {
     auto: { on: false, amount: 100, lo: [0, 0, 0], hi: [1, 1, 1] },
     suns: [{ ...SUN_OFF }],
     sunSel: 0,
+    geo: JSON.parse(JSON.stringify(DEFAULT_GEO)),
   };
 }
 

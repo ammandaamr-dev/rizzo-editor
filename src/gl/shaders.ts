@@ -137,7 +137,7 @@ uniform int uShape; // 0 radial, 1 linear, 2 tudo
 uniform vec2 uCenter;
 uniform vec2 uSize; // dimensões em pixels
 uniform float uRadius, uFeather, uAngle;
-uniform float uVignette, uGrain, uGrainScale, uShowMask;
+uniform float uVignette, uGrain, uGrainScale, uGrainRough, uGrainColor, uShowMask;
 // Camadas de luz (até 4). Cada camada é um "sol" com sua posição, cor e efeitos.
 uniform int uSunN;
 uniform float uShowPeople;
@@ -302,8 +302,19 @@ void main() {
 
   // Granulação (ruído de filme, mais forte nos meios-tons)
   if (uGrain > 0.0) {
-    vec2 g = floor(gl_FragCoord.xy / uGrainScale);
-    float n = (hash(g) + hash(g + 17.31) - 1.0);
+    // grão "macio" (interpolado) misturado com grão "áspero" (pixel a pixel)
+    vec2 q = gl_FragCoord.xy / uGrainScale;
+    vec2 i = floor(q), f = fract(q);
+    f = f * f * (3.0 - 2.0 * f);
+    vec3 soft, rough;
+    for (int ch = 0; ch < 3; ch++) {
+      float o = float(ch) * 31.7;
+      float a = hash(i + o), b = hash(i + vec2(1.0, 0.0) + o), cc = hash(i + vec2(0.0, 1.0) + o), d = hash(i + vec2(1.0) + o);
+      soft[ch] = (mix(mix(a, b, f.x), mix(cc, d, f.x), f.y) - 0.5) * 2.2;
+      rough[ch] = hash(i + o) + hash(i + o + 17.31) - 1.0;
+    }
+    vec3 n3 = mix(soft, rough, uGrainRough);
+    vec3 n = mix(vec3(n3.r), n3, uGrainColor * 0.6);
     float L = dot(c, LUMA);
     c += n * uGrain * 0.16 * (1.0 - pow(abs(L - 0.5) * 2.0, 2.0) * 0.6);
   }
