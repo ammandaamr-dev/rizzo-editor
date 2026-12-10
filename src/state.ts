@@ -1,4 +1,5 @@
 import type { Pt } from './color/lut';
+import { SUN_OFF, type Sun } from './color/sun';
 
 export interface Adjust {
   exposure: number;
@@ -54,6 +55,7 @@ export interface EditState {
   intensity: number; // 0..100
   blur: Blur;
   auto: Auto;
+  sun: Sun;
 }
 
 export const DEFAULT_ADJUST: Adjust = {
@@ -96,6 +98,7 @@ export function defaultState(): EditState {
       invert: false,
     },
     auto: { on: false, amount: 100, lo: [0, 0, 0], hi: [1, 1, 1] },
+    sun: { ...SUN_OFF },
   };
 }
 

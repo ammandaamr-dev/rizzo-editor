@@ -34,6 +34,11 @@ dominante de cor por canal. Força ajustável.
 **Ajustes**: exposição, contraste, altas-luzes, sombras, brancos, pretos, temperatura, tonalidade, vibração,
 saturação, curvas (RGB e por canal), nitidez, esmaecer, vinheta e granulação de filme.
 
+**Sol (botão ☀ ou tecla S)**: 24 luzes de sol naturais (hora dourada, fim de tarde, contraluz, raio de janela,
+pôr do sol, sol no cabelo, cinema dourado…). Sem IA: a luz pousa nas áreas claras da foto (luminância), os contornos
+virados para o sol ganham brilho e o lado oposto recebe sombras quentes. Toque/arraste na foto para mudar de onde vem o sol;
+ajuste intensidade, calor, rosado, tamanho, raios, névoa, reflexo de lente e mais.
+
 **Desfoque de fundo** (aba Desfoque), com intensidade ajustável:
 - *Círculo*: foco circular, arraste para posicionar; ajuste tamanho e suavidade da transição.
 - *Faixa*: efeito miniatura (tilt-shift), com ângulo.
@@ -52,7 +57,8 @@ na resolução original; histograma ao vivo.
 | Ctrl/⌘ + S | Exportar |
 | `\` (segurar) | Ver original |
 | A | Auto-ajuste |
-| 1 / 2 / 3 | Abas Filtros / Ajustes / Desfoque |
+| 1 / 2 / 3 / 4 | Abas Filtros / Ajustes / Sol / Desfoque |
+| S | Luz do sol |
 | [ e ] | Tamanho do pincel |
 | Duplo clique num controle | Volta ao zero |
 | Setas (com Shift = passo maior) | Ajuste fino no controle selecionado |

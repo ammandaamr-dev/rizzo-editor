@@ -1,6 +1,7 @@
 import { VERT, COPY, GRADE, BLUR, COMPOSITE } from './shaders';
 import type { Lut } from '../color/lut';
 import type { EditState } from '../state';
+import { sunColor } from '../color/sun';
 
 interface Target {
   tex: WebGLTexture;
@@ -312,6 +313,20 @@ export class Renderer {
       gl.uniform1f(u.uGrain, a.grain / 100);
       gl.uniform1f(u.uGrainScale, Math.max(1, maxDim / 1400));
       gl.uniform1f(u.uShowMask, opts.showMask ?? 0);
+      const sn = s.sun;
+      gl.uniform1i(u.uSunOn, sn.on ? 1 : 0);
+      gl.uniform2f(u.uSunPos, sn.x, sn.y);
+      gl.uniform3fv(u.uSunCol, sunColor(sn.warmth, sn.rose));
+      gl.uniform1f(u.uSunAmt, (sn.amount / 100) * 1.3);
+      gl.uniform1f(u.uSpread, sn.spread / 100);
+      gl.uniform1f(u.uGlow, sn.glow / 100);
+      gl.uniform1f(u.uRays, sn.rays / 100);
+      gl.uniform1f(u.uWash, sn.wash / 100);
+      gl.uniform1f(u.uRim, sn.rim / 100);
+      gl.uniform1f(u.uShadow, sn.shadow / 100);
+      gl.uniform1f(u.uHaze, sn.haze / 100);
+      gl.uniform1f(u.uFlare, sn.flare / 100);
+      gl.uniform1f(u.uStreak, sn.streak / 100);
     });
   }
 

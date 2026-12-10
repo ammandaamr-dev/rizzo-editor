@@ -138,6 +138,10 @@ uniform vec2 uCenter;
 uniform vec2 uSize; // dimensões em pixels
 uniform float uRadius, uFeather, uAngle;
 uniform float uVignette, uGrain, uGrainScale, uShowMask;
+uniform bool uSunOn;
+uniform vec2 uSunPos;
+uniform vec3 uSunCol;
+uniform float uSunAmt, uSpread, uGlow, uRays, uWash, uRim, uShadow, uHaze, uFlare, uStreak;
 
 const vec3 LUMA = vec3(0.2126, 0.7152, 0.0722);
 
@@ -145,6 +149,85 @@ float hash(vec2 p) {
   p = fract(p * vec2(443.897, 441.423));
   p += dot(p, p.yx + 19.19);
   return fract((p.x + p.y) * p.x);
+}
+
+float noise1(float x) {
+  float i = floor(x), f = fract(x);
+  float a = fract(sin(i * 127.1) * 43758.5453);
+  float b = fract(sin((i + 1.0) * 127.1) * 43758.5453);
+  return mix(a, b, f * f * (3.0 - 2.0 * f));
+}
+
+// Luz do sol: brilho, raios, luz lateral, contornos, sombras quentes, névoa e reflexos.
+// A foto é "lida" pela luminância e pelos contornos (pixel vs. vizinhança).
+vec3 sunLight(vec3 c, vec2 p) {
+  vec2 asp = uSize / min(uSize.x, uSize.y);
+  vec2 d = (p - uSunPos) * asp;
+  float r = length(d);
+  float L = dot(c, LUMA);
+  float spread = mix(0.25, 1.6, uSpread);
+
+  // contorno: quanto o pixel é mais claro que a vizinhança (fios de cabelo, bordas)
+  vec2 tx = 2.5 / uSize;
+  float nb = 0.0;
+  for (int i = 0; i < 8; i++) {
+    float a = float(i) * 0.785398;
+    nb += dot(texture(uSharp, vUv + vec2(cos(a), sin(a)) * tx).rgb, LUMA);
+  }
+  float edge = smoothstep(0.01, 0.12, L - nb / 8.0);
+
+  // direção da luz: do sol para o centro da foto
+  vec2 dir = normalize((vec2(0.5) - uSunPos) * asp + 1e-4);
+  float along = dot(d, dir);
+  float wash = clamp(1.0 - along / (0.6 + spread), 0.0, 1.0);
+  wash *= wash;
+  float lit = smoothstep(0.08, 0.85, L); // luz "pousa" nas áreas claras
+
+  float glow = exp(-r * r / (spread * spread * 0.35));
+  float core = exp(-r / (spread * 0.12));
+  float near = exp(-r / (spread * 0.9));
+
+  float ang = atan(d.y, d.x);
+  float n = noise1(ang * 9.0 + 3.1) * 0.65 + noise1(ang * 23.0 + 11.7) * 0.35;
+  float rays = pow(smoothstep(0.3, 1.0, n), 1.6) * exp(-r / (spread * 1.3)) * smoothstep(0.0, 0.1, r);
+
+  // reflexos de lente ao longo da linha sol → centro
+  vec2 axis = vec2(0.5) - uSunPos;
+  float ghosts = 0.0;
+  for (int i = 0; i < 4; i++) {
+    float k = float(i) == 0.0 ? 0.55 : float(i) == 1.0 ? 0.9 : float(i) == 2.0 ? 1.35 : 1.7;
+    float rad = float(i) == 1.0 ? 0.09 : 0.045 + 0.02 * float(i);
+    float g = length((p - (uSunPos + axis * k)) * asp);
+    ghosts += smoothstep(rad, rad * 0.6, g) * (float(i) == 1.0 ? 0.35 : 0.6);
+  }
+  float streak = exp(-abs(d.y) * 70.0) * exp(-abs(d.x) * 1.6);
+
+  // sombras quentes do lado oposto ao sol
+  float away = 1.0 - wash;
+  float sh = uShadow * away * (1.0 - lit * 0.4);
+  c *= 1.0 - sh * 0.5;
+  c = mix(c, c * vec3(1.0, 0.82, 0.66), sh * 0.45);
+
+  // banho de cor da luz (dourado) em toda a cena, mais forte do lado do sol
+  vec3 wc = uSunCol / max(dot(uSunCol, LUMA), 0.05);
+  c = mix(c, c * mix(vec3(1.0), wc, 0.6), clamp(uSunAmt * 0.5 * (0.35 + 0.65 * wash), 0.0, 1.0));
+  // tingimento quente onde a luz bate
+  c = mix(c, c * (uSunCol * 0.45 + 0.75), uWash * wash * 0.55 * uSunAmt);
+
+  vec3 light = uSunCol * (
+      uGlow * (glow * 0.75 + core * 0.55)
+    + uRays * rays * 0.75
+    + uWash * wash * lit * 0.45
+    + uRim * edge * near * 1.6
+    + uFlare * (core * 0.8 + ghosts * 0.22)
+    + uStreak * streak * 0.9
+    + uGlow * pow(lit, 2.0) * (glow * 0.6 + wash * 0.25)); // altas-luzes "florescem" perto do sol
+  light += uSunCol * uHaze * 0.26 * (0.25 + 0.75 * glow) * (1.0 - L * 0.6);
+  light *= uSunAmt;
+  c = 1.0 - (1.0 - c) * (1.0 - clamp(light, 0.0, 1.0)); // modo "tela": soma luz sem estourar
+  // devolve um pouco de contraste para a luz não "lavar" a foto
+  vec3 cc = clamp(c, 0.0, 1.0);
+  return mix(c, cc * cc * (3.0 - 2.0 * cc), clamp(0.18 * uSunAmt, 0.0, 0.3));
 }
 
 float blurMask(vec2 p) {
@@ -173,6 +256,8 @@ void main() {
     vec3 full = texture(uFull, vUv).rgb;
     c = m < 0.5 ? mix(c, mid, m * 2.0) : mix(mid, full, m * 2.0 - 1.0);
   }
+
+  if (uSunOn) c = sunLight(c, p);
 
   // Vinheta
   if (uVignette != 0.0) {

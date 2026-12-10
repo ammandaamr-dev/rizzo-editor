@@ -470,7 +470,7 @@ svg {
 .tabs {
   position: relative;
   display: grid;
-  grid-template-columns: repeat(3, 1fr);
+  grid-template-columns: repeat(4, 1fr);
   margin: 8px 14px 0;
   border-bottom: 1px solid var(--line-soft);
 }
@@ -550,6 +550,53 @@ svg {
   margin: 8px 0 4px;
   min-height: 2.8em;
   text-wrap: pretty;
+}
+
+/* Sol */
+.chip-btn.sun-btn[aria-pressed='true'] {
+  background: oklch(0.82 0.14 75);
+}
+.sun-grid {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 10px 8px;
+}
+.sun-tile .thumb .glow {
+  position: absolute;
+  inset: 0;
+  mix-blend-mode: screen;
+  pointer-events: none;
+}
+.sun-body {
+  transition: opacity 220ms ease;
+}
+.app[data-sun='off'] .sun-body {
+  opacity: 0.4;
+  pointer-events: none;
+}
+.overlay .sun-ui {
+  transition: opacity 200ms ease;
+}
+.app:not([data-tab='sun']) .overlay .sun-ui,
+.app[data-sun='off'] .overlay .sun-ui {
+  opacity: 0;
+}
+.overlay .sun-core {
+  fill: oklch(0.92 0.12 85);
+  stroke: oklch(0.3 0.05 60 / 0.6);
+  stroke-width: 1;
+  filter: drop-shadow(0 0 6px oklch(0.85 0.15 75 / 0.9));
+}
+.overlay .sun-ray {
+  stroke: oklch(0.95 0.1 85);
+  stroke-width: 2;
+  stroke-linecap: round;
+  filter: drop-shadow(0 1px 2px oklch(0 0 0 / 0.5));
+}
+.overlay .sun-line {
+  stroke: oklch(1 0 0 / 0.45);
+  stroke-width: 1;
+  stroke-dasharray: 3 5;
 }
 
 /* Filtros */
@@ -1112,6 +1159,18 @@ svg {
   }
   .filter {
     scroll-snap-align: start;
+  }
+  .sun-grid {
+    grid-template-columns: none;
+    grid-auto-flow: column;
+    grid-auto-columns: 78px;
+    overflow-x: auto;
+    scrollbar-width: none;
+    margin: 0 -16px;
+    padding: 2px 16px 8px;
+  }
+  .tabs button {
+    font-size: 13px;
   }
   .pane-foot {
     position: static;

@@ -6,6 +6,7 @@ import { analyze, sampleImage } from './color/auto';
 import { slider, type Slider } from './ui/slider';
 import { curveEditor, curveBytes } from './ui/curves';
 import { makeSample } from './sample';
+import { SUN_PRESETS, applyPreset, cssColor, type Sun } from './color/sun';
 import {
   History,
   clone,
@@ -43,7 +44,7 @@ let fileName = 'foto';
 let previewCanvas: HTMLCanvasElement | null = null;
 let autoStats: { lo: [number, number, number]; hi: [number, number, number] } | null = null;
 let comparing = false;
-let tab: 'filters' | 'adjust' | 'blur' = 'filters';
+let tab: 'filters' | 'adjust' | 'sun' | 'blur' = 'filters';
 let tool: 'move' | 'sharp' | 'blur' = 'move';
 let brushSize = 90;
 let brushHard = 40;
@@ -190,6 +191,7 @@ function commit() {
 function restore(s: { state: EditState; mask: ImageData | null }) {
   const prevFilter = state.filter;
   state = clone(s.state);
+  state.sun ??= defaultState().sun;
   const m = s.mask as unknown as { ver: number; s: ImageData; b: ImageData } | null;
   if (m) {
     maskS.getContext('2d')!.putImageData(m.s, 0, 0);
@@ -261,9 +263,10 @@ function setImage(src: ImageBitmap | HTMLCanvasElement, w: number, h: number) {
   frame.style.animation = 'none';
   void frame.offsetWidth;
   frame.style.animation = '';
-  for (const id of ['compare', 'auto', 'reset', 'export']) $<HTMLButtonElement>(id).disabled = false;
+  for (const id of ['compare', 'auto', 'sunBtn', 'reset', 'export']) $<HTMLButtonElement>(id).disabled = false;
   fit();
   buildThumbBase();
+  buildSunGrid();
   syncUI();
   requestRender();
 }
@@ -710,6 +713,104 @@ setupSeg($('toolSeg'), 'data-tool', (v) => {
   syncUI();
 });
 
+// ———————————————————————————————— Painel: sol
+const sunGrid = $('sunGrid');
+function buildSunGrid() {
+  sunGrid.innerHTML = '';
+  for (const [id, p] of Object.entries(SUN_PRESETS)) {
+    const b = document.createElement('button');
+    b.className = 'filter sun-tile';
+    b.dataset.id = id;
+    b.title = p.hint;
+    const th = document.createElement('div');
+    th.className = 'thumb';
+    const c = document.createElement('canvas');
+    if (thumbBase) {
+      c.width = c.height = thumbBase.width;
+      c.getContext('2d')!.putImageData(thumbBase, 0, 0);
+    }
+    const g = document.createElement('span');
+    g.className = 'glow';
+    const x = Math.round((p.x ?? 0.2) * 100), y = Math.round((p.y ?? 0.1) * 100);
+    const w = p.warmth ?? 60, ro = p.rose ?? 0;
+    const sz = 30 + (p.spread ?? 50) * 0.9;
+    g.style.background = `radial-gradient(circle at ${x}% ${y}%, ${cssColor(w, ro, 0.95)} 0%, ${cssColor(w, ro, 0.45)} ${sz * 0.35}%, transparent ${sz}%)`;
+    th.append(c, g);
+    const name = document.createElement('span');
+    name.className = 'name';
+    name.textContent = p.name;
+    b.append(th, name);
+    b.onclick = () => pickSun(id);
+    sunGrid.append(b);
+  }
+  markSun();
+}
+function markSun() {
+  sunGrid.querySelectorAll<HTMLElement>('.sun-tile').forEach((el) =>
+    el.classList.toggle('is-on', state.sun.on && state.sun.preset === el.dataset.id),
+  );
+}
+function pickSun(id: string) {
+  if (!previewCanvas) return;
+  if (state.sun.on && state.sun.preset === id) return;
+  state.sun = applyPreset(id);
+  syncUI(true);
+  commit();
+  requestRender();
+}
+const sunSliders: Partial<Record<keyof Sun, Slider>> = {};
+function sunSlider(key: keyof Sun, label: string, parent: string, track?: string) {
+  const s = slider({
+    label,
+    min: 0,
+    max: 100,
+    value: state.sun[key] as number,
+    def: 0,
+    track,
+    onInput: (v) => {
+      (state.sun[key] as number) = v;
+      requestRender();
+    },
+    onCommit: commit,
+  });
+  sunSliders[key] = s;
+  $(parent).append(s.el);
+}
+sunSlider('amount', 'Intensidade', 'sunMain');
+sunSlider('warmth', 'Calor da luz', 'sunMain', `linear-gradient(90deg, ${cssColor(0, 0)}, ${cssColor(50, 0)}, ${cssColor(100, 0)})`);
+sunSlider('rose', 'Tom rosado', 'sunMain');
+sunSlider('spread', 'Tamanho da luz', 'sunMain');
+sunSlider('glow', 'Brilho do sol', 'sunFx');
+sunSlider('wash', 'Luz lateral', 'sunFx');
+sunSlider('rim', 'Brilho nos contornos', 'sunFx');
+sunSlider('shadow', 'Sombras quentes', 'sunFx');
+sunSlider('rays', 'Raios de luz', 'sunFx');
+sunSlider('haze', 'Névoa dourada', 'sunFx');
+sunSlider('flare', 'Reflexo de lente', 'sunFx');
+sunSlider('streak', 'Risco de cinema', 'sunFx');
+
+function setSunOn(on: boolean) {
+  if (!previewCanvas) return;
+  if (on && !state.sun.preset) state.sun = applyPreset('hora_dourada');
+  state.sun.on = on;
+  syncUI();
+  commit();
+  requestRender();
+}
+$<HTMLInputElement>('sunOn').onchange = (e) => setSunOn((e.target as HTMLInputElement).checked);
+$('sunBtn').onclick = () => {
+  if (!state.sun.on) setSunOn(true);
+  setTab('sun');
+};
+$('sunReset').onclick = () => {
+  if (!state.sun.preset) return;
+  const { x, y } = state.sun;
+  state.sun = { ...applyPreset(state.sun.preset), x, y };
+  syncUI(true);
+  commit();
+  requestRender();
+};
+
 // ———————————————————————————————— Sobreposição (alças e pincel)
 const NS = 'http://www.w3.org/2000/svg';
 let cursorPos: { x: number; y: number } | null = null;
@@ -766,6 +867,18 @@ function drawOverlay() {
     );
   }
   overlay.append(g);
+  if (state.sun.on) {
+    const sg = svg('g', { class: 'sun-ui' });
+    const sx = Math.min(disp.w - 14, Math.max(14, state.sun.x * disp.w));
+    const sy = Math.min(disp.h - 14, Math.max(14, state.sun.y * disp.h));
+    sg.append(svg('line', { class: 'sun-line', x1: sx, y1: sy, x2: disp.w / 2, y2: disp.h / 2 }));
+    for (let i = 0; i < 8; i++) {
+      const a = (i * Math.PI) / 4;
+      sg.append(svg('line', { class: 'sun-ray', x1: sx + Math.cos(a) * 13, y1: sy + Math.sin(a) * 13, x2: sx + Math.cos(a) * 18, y2: sy + Math.sin(a) * 18 }));
+    }
+    sg.append(svg('circle', { class: 'sun-core', cx: sx, cy: sy, r: 8 }));
+    overlay.append(sg);
+  }
   if (cursorPos && tool !== 'move' && tab === 'blur' && state.blur.enabled) {
     const rr = brushSize / 2;
     overlay.append(
@@ -773,8 +886,10 @@ function drawOverlay() {
       svg('circle', { class: 'brush-in', cx: cursorPos.x, cy: cursorPos.y, r: rr * (brushHard / 100) }),
     );
   }
-  overlay.style.cursor = tab === 'blur' && state.blur.enabled ? (tool === 'move' ? 'move' : 'none') : 'default';
-  overlay.style.pointerEvents = tab === 'blur' && state.blur.enabled ? 'auto' : 'none';
+  const sunMode = tab === 'sun' && state.sun.on;
+  const blurMode = tab === 'blur' && state.blur.enabled;
+  overlay.style.cursor = sunMode ? 'crosshair' : blurMode ? (tool === 'move' ? 'move' : 'none') : 'default';
+  overlay.style.pointerEvents = sunMode || blurMode ? 'auto' : 'none';
 }
 
 function localPos(e: PointerEvent) {
@@ -826,6 +941,28 @@ overlay.addEventListener('pointerdown', (e) => {
   const handle = (e.target as Element).getAttribute?.('data-h');
   const g0 = geom();
   const b0 = { ...state.blur };
+
+  if (tab === 'sun') {
+    // toque/arraste define de onde vem o sol (pode ficar um pouco fora da foto)
+    const place = (pt: { x: number; y: number }) => {
+      state.sun.x = Math.min(1.25, Math.max(-0.25, pt.x / disp.w));
+      state.sun.y = Math.min(1.25, Math.max(-0.25, pt.y / disp.h));
+      drawOverlay();
+      requestRender();
+    };
+    place(start);
+    const move = (ev: PointerEvent) => place(localPos(ev));
+    const up = () => {
+      overlay.removeEventListener('pointermove', move);
+      overlay.removeEventListener('pointerup', up);
+      overlay.removeEventListener('pointercancel', up);
+      commit();
+    };
+    overlay.addEventListener('pointermove', move);
+    overlay.addEventListener('pointerup', up);
+    overlay.addEventListener('pointercancel', up);
+    return;
+  }
 
   if (tool === 'move') {
     setMaskTarget(0.85);
@@ -922,6 +1059,11 @@ function syncUI(animate = false) {
   blurSliders.feather.el.style.display = shaped ? '' : 'none';
   ($('blurInvert').parentElement as HTMLElement).style.display = shaped ? '' : 'none';
   markActiveTile();
+  for (const k in sunSliders) sunSliders[k as keyof Sun]!.set(state.sun[k as keyof Sun] as number, animate);
+  $<HTMLInputElement>('sunOn').checked = state.sun.on;
+  $('sunBtn').setAttribute('aria-pressed', String(state.sun.on));
+  app.dataset.sun = state.sun.on ? 'on' : 'off';
+  markSun();
   curves.setCurves(state.curves);
   drawOverlay();
 }
@@ -1175,7 +1317,9 @@ window.addEventListener('keydown', (e) => {
   else if (t.getAttribute('role') === 'slider') return;
   else if (e.key === '1') setTab('filters');
   else if (e.key === '2') setTab('adjust');
-  else if (e.key === '3') setTab('blur');
+  else if (e.key === '3') setTab('sun');
+  else if (e.key === '4') setTab('blur');
+  else if (e.key.toLowerCase() === 's' && previewCanvas) $('sunBtn').click();
   else if (e.key.toLowerCase() === 'a' && previewCanvas) setAuto(!state.auto.on);
   else if (e.key === '[' || e.key === ']') {
     brushSize = Math.min(400, Math.max(10, brushSize + (e.key === ']' ? 10 : -10)));
