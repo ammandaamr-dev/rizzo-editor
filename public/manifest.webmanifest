@@ -1,13 +1,13 @@
 {
-  "name": "Rizzo — editor de fotos",
+  "name": "Rizzo Fotografia — editor",
   "short_name": "Rizzo",
   "description": "Editor de fotos sem IA: filtros, ajustes de cor e desfoque de fundo.",
   "start_url": "./",
   "scope": "./",
   "display": "standalone",
   "orientation": "portrait",
-  "background_color": "#16120e",
-  "theme_color": "#16120e",
+  "background_color": "#110809",
+  "theme_color": "#110809",
   "lang": "pt-BR",
   "icons": [
     { "src": "icon-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any maskable" },
