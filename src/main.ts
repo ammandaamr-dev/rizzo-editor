@@ -1,5 +1,6 @@
 import './style.css';
 import { setupGate } from './gate';
+import { putRecent, getRecent, deleteRecent, listRecent, daysLeft, newId, type RecentEntry } from './recent';
 setupGate();
 import { Renderer } from './gl/renderer';
 import { FILTERS, GROUPS, type FilterDef } from './color/filters';
@@ -125,8 +126,173 @@ function requestRender() {
       showPeople: tab === 'sun' ? maskAlpha : 0,
     });
     scheduleHistogram();
+    if (thumbWanted) {
+      thumbWanted = false;
+      const tw = 360;
+      const t = document.createElement('canvas');
+      const k = Math.min(1, tw / Math.max(view.width, view.height));
+      t.width = Math.max(1, Math.round(view.width * k));
+      t.height = Math.max(1, Math.round(view.height * k));
+      t.getContext('2d')!.drawImage(view, 0, 0, t.width, t.height);
+      t.toBlob((b) => (lastThumb = b), 'image/jpeg', 0.8);
+    }
   });
 }
+
+// ———————————————————————————————— Galeria de recentes (fica só no aparelho)
+let currentId: string | null = null;
+let currentCreated = 0;
+let currentImage: Blob | null = null;
+let thumbWanted = false;
+let lastThumb: Blob | null = null;
+let saveTimer = 0;
+let savedMask: { ver: number; s: Blob | null; b: Blob | null } | null = null;
+const canvasBlob = (c: HTMLCanvasElement, type = 'image/png', q?: number) =>
+  new Promise<Blob | null>((r) => c.toBlob(r, type, q));
+
+function startRecent(image: Blob) {
+  currentId = newId();
+  currentCreated = Date.now();
+  currentImage = image;
+  lastThumb = null;
+  savedMask = null;
+  scheduleSave();
+}
+function scheduleSave() {
+  if (!currentId) return;
+  thumbWanted = true;
+  requestRender();
+  clearTimeout(saveTimer);
+  saveTimer = window.setTimeout(saveNow, 1200);
+}
+async function saveNow() {
+  clearTimeout(saveTimer);
+  saveTimer = 0;
+  if (!currentId || !currentImage) return;
+  try {
+    if (!savedMask || savedMask.ver !== maskVer) {
+      const ver = maskVer;
+      savedMask = { ver, s: await canvasBlob(maskS), b: await canvasBlob(maskB) };
+    }
+    await putRecent({
+      id: currentId,
+      name: fileName,
+      created: currentCreated,
+      updated: Date.now(),
+      image: currentImage,
+      thumb: lastThumb,
+      state: clone(state),
+      maskS: savedMask.s,
+      maskB: savedMask.b,
+    });
+  } catch (err) {
+    console.warn('Não foi possível guardar nos recentes', err);
+  }
+}
+
+const thumbUrls: string[] = [];
+async function renderRecent() {
+  const box = $('recent');
+  const grid = $('recentGrid');
+  let list: RecentEntry[] = [];
+  try {
+    list = await listRecent();
+  } catch {
+    list = [];
+  }
+  thumbUrls.splice(0).forEach((u) => URL.revokeObjectURL(u));
+  grid.replaceChildren();
+  box.hidden = !list.length;
+  for (const e of list) {
+    const card = document.createElement('div');
+    card.className = 'recent-card';
+    const open = document.createElement('button');
+    open.className = 'recent-open';
+    open.type = 'button';
+    open.setAttribute('aria-label', `Continuar editando ${e.name}`);
+    const img = document.createElement('img');
+    const url = URL.createObjectURL(e.thumb ?? e.image);
+    thumbUrls.push(url);
+    img.src = url;
+    img.alt = '';
+    const meta = document.createElement('span');
+    meta.className = 'recent-meta';
+    const nm = document.createElement('span');
+    nm.className = 'recent-name';
+    nm.textContent = e.name;
+    const left = document.createElement('small');
+    const d = daysLeft(e);
+    left.textContent = d === 1 ? 'Apaga em 1 dia' : `Apaga em ${d} dias`;
+    meta.append(nm, left);
+    open.append(img, meta);
+    open.onclick = () => openRecent(e.id);
+    const del = document.createElement('button');
+    del.className = 'recent-del';
+    del.type = 'button';
+    del.setAttribute('aria-label', `Tirar ${e.name} da galeria`);
+    del.innerHTML = '<svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M6 6l12 12M18 6L6 18"/></svg>';
+    del.onclick = async () => {
+      await deleteRecent(e.id);
+      if (currentId === e.id) currentId = null;
+      renderRecent();
+    };
+    card.append(open, del);
+    grid.append(card);
+  }
+}
+
+async function openRecent(id: string) {
+  const e = await getRecent(id);
+  if (!e) {
+    toast('Essa foto não está mais na galeria');
+    renderRecent();
+    return;
+  }
+  try {
+    const bmp = await createImageBitmap(e.image, { imageOrientation: 'from-image' } as ImageBitmapOptions);
+    fileName = e.name;
+    setImage(bmp, bmp.width, bmp.height);
+    for (const [c, b] of [[maskS, e.maskS], [maskB, e.maskB]] as const) {
+      if (!b) continue;
+      const m = await createImageBitmap(b);
+      const ctx = c.getContext('2d')!;
+      ctx.clearRect(0, 0, c.width, c.height);
+      ctx.drawImage(m, 0, 0, c.width, c.height);
+    }
+    maskVer++;
+    renderer.setMask(maskS, maskB);
+    restore({ state: e.state, mask: null });
+    renderer.setLut(getLut(state.filter));
+    history.reset(snapshot());
+    updateHistoryButtons();
+    currentId = e.id;
+    currentCreated = e.created;
+    currentImage = e.image;
+    lastThumb = e.thumb;
+    savedMask = null;
+    scheduleSave();
+  } catch {
+    toast('Não consegui abrir essa foto');
+  }
+}
+
+async function goHome() {
+  if (saveTimer || thumbWanted) await saveNow();
+  previewCanvas = null;
+  original = null;
+  currentId = null;
+  closePop();
+  app.dataset.state = 'empty';
+  $('viewport').hidden = true;
+  $('empty').hidden = false;
+  for (const id of ['compare', 'auto', 'sunBtn', 'reset', 'export', 'undo', 'redo']) $<HTMLButtonElement>(id).disabled = true;
+  renderRecent();
+}
+window.addEventListener('pagehide', () => void saveNow());
+document.addEventListener('visibilitychange', () => {
+  if (document.visibilityState === 'hidden' && saveTimer) void saveNow();
+});
+renderRecent();
 
 // Animação da sobreposição da máscara (aparece ao mexer no desfoque)
 let maskRaf = 0;
@@ -197,6 +363,7 @@ function snapshot() {
 function commit() {
   history.push(snapshot());
   updateHistoryButtons();
+  scheduleSave();
 }
 function restore(s: { state: EditState; mask: ImageData | null }) {
   const prevFilter = state.filter;
@@ -233,6 +400,7 @@ async function openFile(file: File) {
     const bmp = await createImageBitmap(file, { imageOrientation: 'from-image' } as ImageBitmapOptions);
     fileName = file.name.replace(/\.[^.]+$/, '') || 'foto';
     setImage(bmp, bmp.width, bmp.height);
+    startRecent(file);
   } catch {
     toast('Não consegui abrir essa imagem (HEIC não é suportado pelo navegador)');
   }
@@ -1442,7 +1610,8 @@ cmp.addEventListener('pointerdown', () => setCompare(true));
 for (const ev of ['pointerup', 'pointerleave', 'pointercancel']) cmp.addEventListener(ev, () => setCompare(false));
 
 const fileInput = $<HTMLInputElement>('file');
-$('open').onclick = $('open2').onclick = () => fileInput.click();
+$('open2').onclick = () => fileInput.click();
+$('open').onclick = () => (previewCanvas ? goHome() : fileInput.click());
 fileInput.onchange = () => {
   const f = fileInput.files?.[0];
   fileInput.value = '';
@@ -1452,6 +1621,7 @@ $('sample').onclick = () => {
   const c = makeSample();
   fileName = 'exemplo';
   setImage(c, c.width, c.height);
+  canvasBlob(c, 'image/jpeg', 0.92).then((b) => b && startRecent(b));
 };
 
 // Arrastar e soltar

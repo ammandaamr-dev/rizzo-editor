@@ -65,7 +65,7 @@
         </div>
 
         <div class="top-right">
-          <button class="ghost-btn" id="open" title="Abrir foto (Ctrl+O)">Abrir</button>
+          <button class="ghost-btn" id="open" title="Abrir outra foto ou continuar uma recente">Abrir</button>
           <button class="primary-btn" id="export" disabled>
             <svg viewBox="0 0 24 24"><path d="M12 4v11"/><path d="m7 10 5 5 5-5"/><path d="M5 20h14"/></svg>
             Exportar
@@ -85,6 +85,11 @@
               <button class="ghost-btn" id="sample">Usar foto de exemplo</button>
             </div>
             <small>JPG, PNG ou WebP</small>
+          </div>
+          <div class="recent" id="recent" hidden>
+            <div class="group-title">Continuar editando</div>
+            <div class="recent-grid" id="recentGrid"></div>
+            <small class="recent-note">Guardadas só neste aparelho. Cada foto some sozinha 5 dias depois da última edição.</small>
           </div>
         </section>
 

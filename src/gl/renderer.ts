@@ -140,6 +140,14 @@ export class Renderer {
     this.h = h;
     this.canvas.width = w;
     this.canvas.height = h;
+    // ImageBitmap ignora UNPACK_FLIP_Y (a foto sairia de cabeça para baixo): passa por um canvas
+    if (typeof ImageBitmap !== 'undefined' && img instanceof ImageBitmap) {
+      const c = document.createElement('canvas');
+      c.width = w;
+      c.height = h;
+      c.getContext('2d')!.drawImage(img, 0, 0, w, h);
+      img = c;
+    }
     gl.bindTexture(gl.TEXTURE_2D, this.src);
     gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, true);
     gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, gl.RGBA, gl.UNSIGNED_BYTE, img);
