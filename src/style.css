@@ -2357,3 +2357,61 @@ body.is-locked .app {
 .car-hint {
   margin: 8px 0 0;
 }
+
+/* ——— Passo: criar a pasta depois de escolher as fotos ——— */
+.step-card {
+  width: min(480px, 100%);
+}
+.step-thumbs {
+  display: flex;
+  gap: 6px;
+  overflow-x: auto;
+  padding-bottom: 4px;
+  flex: none;
+}
+.step-thumbs img,
+.step-more {
+  flex: none;
+  width: 64px;
+  height: 80px;
+  object-fit: cover;
+  border-radius: 8px;
+  background: var(--stage);
+}
+.step-more {
+  display: grid;
+  place-items: center;
+  color: var(--muted);
+  font: 600 13px var(--f-mono);
+}
+.step-label {
+  font: 500 11px var(--f-mono);
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  color: var(--muted);
+  margin-bottom: -6px;
+}
+.step-input {
+  height: 46px;
+  padding: 0 14px;
+  border-radius: var(--r-md);
+  border: 1px solid rgba(230, 192, 122, 0.5);
+  background: var(--surface-2);
+  color: var(--text);
+  font: inherit;
+  font-size: 16px;
+}
+.step-input:focus {
+  outline: none;
+  border-color: var(--accent);
+}
+.step-input.shake {
+  animation: shake 360ms ease;
+}
+.step-skip {
+  align-self: center;
+  font-size: 12.5px;
+}
+.step-skip[hidden] {
+  display: none;
+}

@@ -2640,7 +2640,94 @@ cmp.addEventListener('pointerdown', () => setCompare(true));
 for (const ev of ['pointerup', 'pointerleave', 'pointercancel']) cmp.addEventListener(ev, () => setCompare(false));
 
 const fileInput = $<HTMLInputElement>('file');
-$('open2').onclick = () => fileInput.click();
+$('open2').onclick = () => $<HTMLInputElement>('pickFiles').click();
+// Escolher fotos na tela inicial: primeiro cria a pasta, depois as outras opções
+let pending: File[] = [];
+const stepUrls: string[] = [];
+$<HTMLInputElement>('pickFiles').onchange = () => {
+  const input = $<HTMLInputElement>('pickFiles');
+  pending = [...(input.files ?? [])].filter((f) => f.type.startsWith('image/') || /\.(heic|heif)$/i.test(f.name));
+  input.value = '';
+  if (!pending.length) return;
+  stepUrls.splice(0).forEach((u) => URL.revokeObjectURL(u));
+  $('stepInfo').textContent = pending.length === 1 ? '1 foto escolhida' : `${pending.length} fotos escolhidas`;
+  const box = $('stepThumbs');
+  box.replaceChildren();
+  for (const f of pending.slice(0, 12)) {
+    const img = document.createElement('img');
+    const u = URL.createObjectURL(f);
+    stepUrls.push(u);
+    img.src = u;
+    img.alt = '';
+    box.append(img);
+  }
+  if (pending.length > 12) {
+    const more = document.createElement('span');
+    more.className = 'step-more';
+    more.textContent = `+${pending.length - 12}`;
+    box.append(more);
+  }
+  $('stepSkip').hidden = pending.length !== 1;
+  const sh = $('stepSheet');
+  sh.hidden = false;
+  sh.classList.remove('is-closing');
+  const inp = $<HTMLInputElement>('stepName');
+  inp.value = '';
+  setTimeout(() => inp.focus(), 250);
+};
+function closeStep() {
+  const sh = $('stepSheet');
+  if (sh.hidden) return;
+  sh.classList.add('is-closing');
+  setTimeout(() => {
+    sh.hidden = true;
+    sh.classList.remove('is-closing');
+  }, 180);
+}
+$('stepClose').onclick = () => {
+  pending = [];
+  closeStep();
+};
+$('stepSkip').onclick = () => {
+  const f = pending[0];
+  pending = [];
+  closeStep();
+  if (f) openFile(f);
+};
+$('stepCreate').onclick = async () => {
+  const inp = $<HTMLInputElement>('stepName');
+  const name = inp.value.trim();
+  if (!name) {
+    inp.focus();
+    inp.classList.add('shake');
+    setTimeout(() => inp.classList.remove('shake'), 400);
+    return;
+  }
+  const btn = $<HTMLButtonElement>('stepCreate');
+  btn.disabled = true;
+  const files = pending;
+  pending = [];
+  try {
+    const folder = await createFolder(name);
+    localStorage.setItem('rizzo.lastFolder', folder.id);
+    let n = 0;
+    for (const file of files) {
+      btn.textContent = `Guardando ${++n} de ${files.length}…`;
+      await savePhoto(folder.id, file.name, file, await makeThumb(file), { kind: 'original' });
+    }
+    closeStep();
+    await refreshFolders();
+    renderFolders();
+    await openFolder(folder, 'orig');
+    toast(`Pasta "${folder.name}" criada com ${files.length === 1 ? '1 foto' : `${files.length} fotos`}`);
+  } catch (err) {
+    toast(`Não consegui criar a pasta: ${(err as Error).message}`);
+  } finally {
+    btn.disabled = false;
+    btn.textContent = 'Criar pasta';
+  }
+};
+$<HTMLInputElement>('stepName').onkeydown = (e) => e.key === 'Enter' && $('stepCreate').click();
 $('open').onclick = () => (previewCanvas ? goHome() : fileInput.click());
 fileInput.onchange = () => {
   const f = fileInput.files?.[0];
@@ -2835,6 +2922,7 @@ window.addEventListener('keydown', (e) => {
   else if (e.key === 'Escape') {
     closePop();
     closeSheet();
+    closeStep();
   }
   else if (t.getAttribute('role') === 'slider') return;
   else if (e.key === '1') setTab('filters');
@@ -2866,5 +2954,5 @@ syncUI();
 (window as unknown as { rizzo: unknown }).rizzo = { get state() { return state; }, loadSample: () => $('sample').click() };
 if (isMobile()) {
   const h = document.querySelector('.drop h1');
-  if (h) h.textContent = 'Escolha uma foto';
+  if (h) h.textContent = 'Escolha as fotos';
 }
