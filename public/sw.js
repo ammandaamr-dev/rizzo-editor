@@ -1,6 +1,6 @@
 // Service worker: guarda o app no celular para abrir mesmo sem internet.
 // As fotos nunca passam por aqui; elas ficam só na memória do navegador.
-const CACHE = 'rizzo-v8';
+const CACHE = 'rizzo-v9';
 self.addEventListener('install', (e) => {
   e.waitUntil(caches.open(CACHE).then((c) => c.addAll(['./', './index.html', './manifest.webmanifest', './icon-192.png', './icon-512.png'])));
   self.skipWaiting();

@@ -1588,6 +1588,21 @@ body.is-locked .app {
 .gate-card .primary-btn {
   width: 100%;
   height: 44px;
+  color: #fbf3ea;
+  background: linear-gradient(110deg, #4a0912 0%, #7a1020 22%, #9c1428 40%, #c0283a 50%, #9c1428 60%, #7a1020 78%, #4a0912 100%);
+  background-size: 300% 100%;
+  animation: gate-wine 6s ease-in-out infinite alternate;
+  box-shadow: 0 8px 28px -6px rgba(156, 20, 40, 0.55), inset 0 1px 0 rgba(255, 255, 255, 0.08);
+}
+.gate-card .primary-btn:hover {
+  animation-duration: 2.4s;
+}
+@keyframes gate-wine {
+  from { background-position: 0% 50%; }
+  to { background-position: 100% 50%; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .gate-card .primary-btn { animation: none; background-position: 50% 50%; }
 }
 .gate-msg {
   min-height: 1.2em;
