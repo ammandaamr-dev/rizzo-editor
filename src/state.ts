@@ -55,7 +55,8 @@ export interface EditState {
   intensity: number; // 0..100
   blur: Blur;
   auto: Auto;
-  sun: Sun;
+  suns: Sun[]; // camadas de luz (até 4)
+  sunSel: number; // camada sendo editada
 }
 
 export const DEFAULT_ADJUST: Adjust = {
@@ -98,7 +99,8 @@ export function defaultState(): EditState {
       invert: false,
     },
     auto: { on: false, amount: 100, lo: [0, 0, 0], hi: [1, 1, 1] },
-    sun: { ...SUN_OFF },
+    suns: [{ ...SUN_OFF }],
+    sunSel: 0,
   };
 }
 

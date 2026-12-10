@@ -314,22 +314,32 @@ export class Renderer {
       gl.uniform1f(u.uGrain, a.grain / 100);
       gl.uniform1f(u.uGrainScale, Math.max(1, maxDim / 1400));
       gl.uniform1f(u.uShowMask, opts.showMask ?? 0);
-      const sn = s.sun;
-      gl.uniform1i(u.uSunOn, sn.on ? 1 : 0);
-      gl.uniform1i(u.uBehind, sn.behind ? 1 : 0);
       gl.uniform1f(u.uShowPeople, opts.showPeople ?? 0);
-      gl.uniform2f(u.uSunPos, sn.x, sn.y);
-      gl.uniform3fv(u.uSunCol, sunColor(sn.warmth, sn.rose));
-      gl.uniform1f(u.uSunAmt, (sn.amount / 100) * 1.3);
-      gl.uniform1f(u.uSpread, sn.spread / 100);
-      gl.uniform1f(u.uGlow, sn.glow / 100);
-      gl.uniform1f(u.uRays, sn.rays / 100);
-      gl.uniform1f(u.uWash, sn.wash / 100);
-      gl.uniform1f(u.uRim, sn.rim / 100);
-      gl.uniform1f(u.uShadow, sn.shadow / 100);
-      gl.uniform1f(u.uHaze, sn.haze / 100);
-      gl.uniform1f(u.uFlare, sn.flare / 100);
-      gl.uniform1f(u.uStreak, sn.streak / 100);
+      const on = (s.suns ?? []).filter((l) => l.on).slice(0, 4);
+      gl.uniform1i(u.uSunN, on.length);
+      const arr = (f: (l: (typeof on)[number]) => number) => {
+        const a = new Float32Array(4);
+        on.forEach((l, i) => (a[i] = f(l)));
+        return a;
+      };
+      if (on.length) {
+        const pos = new Float32Array(8);
+        const col = new Float32Array(12);
+        on.forEach((l, i) => {
+          pos.set([l.x, l.y], i * 2);
+          col.set(sunColor(l.warmth, l.rose), i * 3);
+        });
+        gl.uniform2fv(u['uSunPosA[0]'], pos);
+        gl.uniform3fv(u['uSunColA[0]'], col);
+        gl.uniform1fv(u['uBehindA[0]'], arr((l) => (l.behind ? 1 : 0)));
+        gl.uniform1fv(u['uSunAmtA[0]'], arr((l) => (l.amount / 100) * 1.3));
+        for (const [name, key] of [
+          ['uSpreadA', 'spread'], ['uGlowA', 'glow'], ['uRaysA', 'rays'], ['uWashA', 'wash'], ['uRimA', 'rim'],
+          ['uShadowA', 'shadow'], ['uHazeA', 'haze'], ['uFlareA', 'flare'], ['uStreakA', 'streak'],
+        ] as const) {
+          gl.uniform1fv(u[name + '[0]'], arr((l) => (l[key] as number) / 100));
+        }
+      }
     });
   }
 

@@ -138,11 +138,13 @@ uniform vec2 uCenter;
 uniform vec2 uSize; // dimensões em pixels
 uniform float uRadius, uFeather, uAngle;
 uniform float uVignette, uGrain, uGrainScale, uShowMask;
-uniform bool uSunOn, uBehind;
+// Camadas de luz (até 4). Cada camada é um "sol" com sua posição, cor e efeitos.
+uniform int uSunN;
 uniform float uShowPeople;
-uniform vec2 uSunPos;
-uniform vec3 uSunCol;
-uniform float uSunAmt, uSpread, uGlow, uRays, uWash, uRim, uShadow, uHaze, uFlare, uStreak;
+uniform float uBehindA[4];
+uniform vec2 uSunPosA[4];
+uniform vec3 uSunColA[4];
+uniform float uSunAmtA[4], uSpreadA[4], uGlowA[4], uRaysA[4], uWashA[4], uRimA[4], uShadowA[4], uHazeA[4], uFlareA[4], uStreakA[4];
 
 const vec3 LUMA = vec3(0.2126, 0.7152, 0.0722);
 
@@ -161,7 +163,12 @@ float noise1(float x) {
 
 // Luz do sol: brilho, raios, luz lateral, contornos, sombras quentes, névoa e reflexos.
 // A foto é "lida" pela luminância e pelos contornos (pixel vs. vizinhança).
-vec3 sunLight(vec3 c, vec2 p) {
+vec3 sunLight(vec3 c, vec2 p, int k) {
+  bool uBehind = uBehindA[k] > 0.5;
+  vec2 uSunPos = uSunPosA[k];
+  vec3 uSunCol = uSunColA[k];
+  float uSunAmt = uSunAmtA[k], uSpread = uSpreadA[k], uGlow = uGlowA[k], uRays = uRaysA[k], uWash = uWashA[k];
+  float uRim = uRimA[k], uShadow = uShadowA[k], uHaze = uHazeA[k], uFlare = uFlareA[k], uStreak = uStreakA[k];
   vec2 asp = uSize / min(uSize.x, uSize.y);
   vec2 d = (p - uSunPos) * asp;
   float r = length(d);
@@ -280,7 +287,10 @@ void main() {
     c = m < 0.5 ? mix(c, mid, m * 2.0) : mix(mid, full, m * 2.0 - 1.0);
   }
 
-  if (uSunOn) c = sunLight(c, p);
+  for (int k = 0; k < 4; k++) {
+    if (k >= uSunN) break;
+    c = sunLight(c, p, k);
+  }
 
   // Vinheta
   if (uVignette != 0.0) {

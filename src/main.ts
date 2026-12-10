@@ -32,6 +32,7 @@ const toastEl = $('toast');
 
 // ———————————————————————————————— Estado
 let state: EditState = defaultState();
+const sun = () => state.suns[state.sunSel];
 const history = new History();
 let renderer: Renderer;
 try {
@@ -200,7 +201,9 @@ function commit() {
 function restore(s: { state: EditState; mask: ImageData | null }) {
   const prevFilter = state.filter;
   state = clone(s.state);
-  state.sun ??= defaultState().sun;
+  const legacy = (state as unknown as { sun?: Sun }).sun;
+  if (!state.suns) state.suns = [legacy ?? { ...defaultState().suns[0] }];
+  state.sunSel = Math.min(state.sunSel ?? 0, state.suns.length - 1);
   const m = s.mask as unknown as { ver: number; s: ImageData; b: ImageData } | null;
   if (m) {
     maskS.getContext('2d')!.putImageData(m.s, 0, 0);
@@ -757,13 +760,13 @@ function buildSunGrid() {
 }
 function markSun() {
   sunGrid.querySelectorAll<HTMLElement>('.sun-tile').forEach((el) =>
-    el.classList.toggle('is-on', state.sun.on && state.sun.preset === el.dataset.id),
+    el.classList.toggle('is-on', sun().on && sun().preset === el.dataset.id),
   );
 }
 function pickSun(id: string) {
   if (!previewCanvas) return;
-  if (state.sun.on && state.sun.preset === id) return;
-  state.sun = { ...applyPreset(id), behind: state.sun.behind };
+  if (sun().on && sun().preset === id) return;
+  state.suns[state.sunSel] = { ...applyPreset(id), behind: sun().behind };
   syncUI(true);
   commit();
   requestRender();
@@ -774,11 +777,11 @@ function sunSlider(key: keyof Sun, label: string, parent: string, track?: string
     label,
     min: 0,
     max: 100,
-    value: state.sun[key] as number,
+    value: sun()[key] as number,
     def: 0,
     track,
     onInput: (v) => {
-      (state.sun[key] as number) = v;
+      (sun()[key] as number) = v;
       requestRender();
     },
     onCommit: commit,
@@ -799,27 +802,106 @@ sunSlider('haze', 'Névoa dourada', 'sunFx');
 sunSlider('flare', 'Reflexo de lente', 'sunFx');
 sunSlider('streak', 'Risco de cinema', 'sunFx');
 
+// ——— Camadas de luz ———
+const MAX_LAYERS = 4;
+const SPOTS: [number, number][] = [[0.15, 0.12], [0.85, 0.15], [0.5, -0.05], [0.88, 0.85], [0.1, 0.8]];
+function renderLayers() {
+  const box = $('sunLayers');
+  box.replaceChildren();
+  state.suns.forEach((l, i) => {
+    const chip = document.createElement('div');
+    chip.className = 'layer-chip' + (i === state.sunSel ? ' is-sel' : '') + (l.on ? '' : ' is-off');
+    const pick = document.createElement('button');
+    pick.className = 'layer-pick';
+    pick.type = 'button';
+    const dot = document.createElement('span');
+    dot.className = 'layer-dot';
+    dot.style.background = cssColor(l.warmth, l.rose);
+    pick.append(dot, document.createTextNode(`Luz ${i + 1}`));
+    pick.title = l.preset && SUN_PRESETS[l.preset] ? SUN_PRESETS[l.preset].name : '';
+    pick.onclick = () => selectLayer(i);
+    const eye = document.createElement('button');
+    eye.className = 'layer-icon';
+    eye.type = 'button';
+    eye.setAttribute('aria-label', l.on ? `Esconder luz ${i + 1}` : `Mostrar luz ${i + 1}`);
+    eye.innerHTML = l.on
+      ? '<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/></svg>'
+      : '<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M3 3l18 18M10.6 5.1A10 10 0 0 1 12 5c6.4 0 10 7 10 7a17 17 0 0 1-3.2 4M6.6 6.6C3.8 8.4 2 12 2 12s3.6 7 10 7a9.6 9.6 0 0 0 5.4-1.6"/></svg>';
+    eye.onclick = () => {
+      if (!previewCanvas) return;
+      state.sunSel = i;
+      if (!l.on && !l.preset) state.suns[i] = { ...applyPreset('hora_dourada'), x: l.x, y: l.y, behind: l.behind };
+      state.suns[i].on = !l.on;
+      syncUI(true);
+      commit();
+      requestRender();
+    };
+    chip.append(pick, eye);
+    if (state.suns.length > 1) {
+      const del = document.createElement('button');
+      del.className = 'layer-icon';
+      del.type = 'button';
+      del.setAttribute('aria-label', `Remover luz ${i + 1}`);
+      del.innerHTML = '<svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M6 6l12 12M18 6L6 18"/></svg>';
+      del.onclick = () => {
+        state.suns.splice(i, 1);
+        state.sunSel = Math.min(state.sunSel >= i && state.sunSel > 0 ? state.sunSel - 1 : state.sunSel, state.suns.length - 1);
+        syncUI(true);
+        commit();
+        requestRender();
+      };
+      chip.append(del);
+    }
+    box.append(chip);
+  });
+  if (state.suns.length < MAX_LAYERS) {
+    const add = document.createElement('button');
+    add.className = 'layer-add';
+    add.type = 'button';
+    add.textContent = '+ Adicionar luz';
+    add.onclick = addLayer;
+    box.append(add);
+  }
+}
+function selectLayer(i: number) {
+  if (i === state.sunSel) return;
+  state.sunSel = i;
+  syncUI(true);
+}
+function addLayer() {
+  if (!previewCanvas || state.suns.length >= MAX_LAYERS) return;
+  const used = state.suns.map((l) => [l.x, l.y]);
+  const spot = SPOTS.find(([x, y]) => used.every(([ux, uy]) => Math.hypot(ux - x, uy - y) > 0.25)) ?? [0.5, 0.5];
+  const base = applyPreset(state.suns.length % 2 ? 'contraluz' : 'brilho_suave');
+  state.suns.push({ ...base, on: true, x: spot[0], y: spot[1], amount: Math.round(base.amount * 0.7), behind: sun().behind });
+  state.sunSel = state.suns.length - 1;
+  syncUI(true);
+  commit();
+  requestRender();
+  toast(`Luz ${state.suns.length} adicionada. Arraste na foto para posicionar.`);
+}
+
 function setSunOn(on: boolean) {
   if (!previewCanvas) return;
-  if (on && !state.sun.preset) state.sun = applyPreset('hora_dourada');
-  state.sun.on = on;
+  if (on && !sun().preset) state.suns[state.sunSel] = applyPreset('hora_dourada');
+  sun().on = on;
   syncUI();
   commit();
   requestRender();
 }
 $<HTMLInputElement>('sunOn').onchange = (e) => setSunOn((e.target as HTMLInputElement).checked);
 $('sunBtn').onclick = () => {
-  if (!state.sun.on) setSunOn(true);
+  if (!state.suns.some((l) => l.on)) setSunOn(true);
   setTab('sun');
 };
 $<HTMLInputElement>('sunBehind').onchange = (e) => {
-  state.sun.behind = (e.target as HTMLInputElement).checked;
-  if (state.sun.behind) sunTool = 'sharp';
+  sun().behind = (e.target as HTMLInputElement).checked;
+  if (sun().behind) sunTool = 'sharp';
   syncUI();
   requestAnimationFrame(() => paintSeg($('sunToolSeg'), 'data-tool', sunTool));
   commit();
   requestRender();
-  if (state.sun.behind) toast('Agora pinte por cima das pessoas');
+  if (sun().behind) toast('Agora pinte por cima das pessoas');
 };
 setupSeg($('sunToolSeg'), 'data-tool', (v) => {
   sunTool = v as typeof sunTool;
@@ -893,7 +975,7 @@ function finishSelect(r: { x0: number; y0: number; x1: number; y1: number }) {
     maskVer++;
     renderer.setMask(maskS, maskB);
     if (which === 'sun') {
-      state.sun.behind = true;
+      sun().behind = true;
       sunTool = 'sharp';
     } else {
       state.blur.enabled = true;
@@ -927,7 +1009,7 @@ document.querySelectorAll<HTMLButtonElement>('.auto-btn').forEach((btn) => {
       maskVer++;
       renderer.setMask(maskS, maskB);
       if (btn.dataset.for === 'sun') {
-        state.sun.behind = true;
+        sun().behind = true;
         sunTool = 'move';
       } else {
         state.blur.enabled = true;
@@ -950,9 +1032,9 @@ document.querySelectorAll<HTMLButtonElement>('.auto-btn').forEach((btn) => {
   };
 });
 $('sunReset').onclick = () => {
-  if (!state.sun.preset) return;
-  const { x, y } = state.sun;
-  state.sun = { ...applyPreset(state.sun.preset), x, y, behind: state.sun.behind };
+  const cur = sun();
+  if (!cur.preset) return;
+  state.suns[state.sunSel] = { ...applyPreset(cur.preset), x: cur.x, y: cur.y, behind: cur.behind };
   syncUI(true);
   commit();
   requestRender();
@@ -1014,18 +1096,26 @@ function drawOverlay() {
     );
   }
   overlay.append(g);
-  if (state.sun.on) {
-    const sg = svg('g', { class: 'sun-ui' });
-    const sx = Math.min(disp.w - 14, Math.max(14, state.sun.x * disp.w));
-    const sy = Math.min(disp.h - 14, Math.max(14, state.sun.y * disp.h));
+  state.suns.forEach((l, li) => {
+    if (!l.on) return;
+    const sel = li === state.sunSel;
+    if (!sel && tab !== 'sun') return;
+    const sg = svg('g', { class: sel ? 'sun-ui' : 'sun-ui is-dim' });
+    const sx = Math.min(disp.w - 14, Math.max(14, l.x * disp.w));
+    const sy = Math.min(disp.h - 14, Math.max(14, l.y * disp.h));
     sg.append(svg('line', { class: 'sun-line', x1: sx, y1: sy, x2: disp.w / 2, y2: disp.h / 2 }));
     for (let i = 0; i < 8; i++) {
       const a = (i * Math.PI) / 4;
       sg.append(svg('line', { class: 'sun-ray', x1: sx + Math.cos(a) * 13, y1: sy + Math.sin(a) * 13, x2: sx + Math.cos(a) * 18, y2: sy + Math.sin(a) * 18 }));
     }
     sg.append(svg('circle', { class: 'sun-core', cx: sx, cy: sy, r: 8 }));
+    if (state.suns.length > 1) {
+      const t = svg('text', { class: 'sun-num', x: sx, y: sy + 30, 'text-anchor': 'middle' });
+      t.textContent = String(li + 1);
+      sg.append(t);
+    }
     overlay.append(sg);
-  }
+  });
   if (cursorPos && brushActive()) {
     const rr = brushSize / 2;
     overlay.append(
@@ -1033,7 +1123,7 @@ function drawOverlay() {
       svg('circle', { class: 'brush-in', cx: cursorPos.x, cy: cursorPos.y, r: rr * (brushHard / 100) }),
     );
   }
-  const sunMode = tab === 'sun' && state.sun.on;
+  const sunMode = tab === 'sun' && state.suns.some((l) => l.on);
   const blurMode = tab === 'blur' && state.blur.enabled;
   overlay.style.cursor = selectFor ? 'crosshair' : brushActive() ? 'none' : sunMode ? 'crosshair' : blurMode ? 'move' : 'default';
   overlay.style.pointerEvents = selectFor || sunMode || blurMode ? 'auto' : 'none';
@@ -1052,7 +1142,7 @@ function drawOverlay() {
 
 function brushActive() {
   if (tab === 'blur') return state.blur.enabled && tool !== 'move';
-  if (tab === 'sun') return state.sun.on && state.sun.behind && sunTool !== 'move';
+  if (tab === 'sun') return sun().on && sun().behind && sunTool !== 'move';
   return false;
 }
 
@@ -1142,10 +1232,25 @@ overlay.addEventListener('pointerdown', (e) => {
   }
 
   if (tab === 'sun' && sunTool === 'move') {
+    // tocar perto de outra luz seleciona essa luz
+    let best = -1;
+    let bestD = 26;
+    state.suns.forEach((l, i) => {
+      if (!l.on) return;
+      const sx = Math.min(disp.w - 14, Math.max(14, l.x * disp.w));
+      const sy = Math.min(disp.h - 14, Math.max(14, l.y * disp.h));
+      const d = Math.hypot(sx - start.x, sy - start.y);
+      if (d < bestD) (best = i), (bestD = d);
+    });
+    if (best >= 0 && best !== state.sunSel) {
+      state.sunSel = best;
+      syncUI(true);
+    }
+    if (!sun().on) return;
     // toque/arraste define de onde vem o sol (pode ficar um pouco fora da foto)
     const place = (pt: { x: number; y: number }) => {
-      state.sun.x = Math.min(1.25, Math.max(-0.25, pt.x / disp.w));
-      state.sun.y = Math.min(1.25, Math.max(-0.25, pt.y / disp.h));
+      sun().x = Math.min(1.25, Math.max(-0.25, pt.x / disp.w));
+      sun().y = Math.min(1.25, Math.max(-0.25, pt.y / disp.h));
       drawOverlay();
       requestRender();
     };
@@ -1258,13 +1363,16 @@ function syncUI(animate = false) {
   blurSliders.feather.el.style.display = shaped ? '' : 'none';
   ($('blurInvert').parentElement as HTMLElement).style.display = shaped ? '' : 'none';
   markActiveTile();
-  for (const k in sunSliders) sunSliders[k as keyof Sun]!.set(state.sun[k as keyof Sun] as number, animate);
-  $<HTMLInputElement>('sunOn').checked = state.sun.on;
-  $<HTMLInputElement>('sunBehind').checked = state.sun.behind;
-  app.dataset.behind = state.sun.behind ? 'on' : 'off';
+  for (const k in sunSliders) sunSliders[k as keyof Sun]!.set(sun()[k as keyof Sun] as number, animate);
+  $<HTMLInputElement>('sunOn').checked = sun().on;
+  $<HTMLInputElement>('sunBehind').checked = sun().behind;
+  app.dataset.behind = sun().behind ? 'on' : 'off';
   paintSeg($('sunToolSeg'), 'data-tool', sunTool);
-  $('sunBtn').setAttribute('aria-pressed', String(state.sun.on));
-  app.dataset.sun = state.sun.on ? 'on' : 'off';
+  const anyOn = state.suns.some((l) => l.on);
+  $('sunBtn').setAttribute('aria-pressed', String(anyOn));
+  app.dataset.sun = anyOn ? 'on' : 'off';
+  app.dataset.sunsel = sun().on ? 'on' : 'off';
+  renderLayers();
   markSun();
   curves.setCurves(state.curves);
   drawOverlay();

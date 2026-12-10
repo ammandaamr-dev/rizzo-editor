@@ -576,7 +576,7 @@ svg {
 .sun-body {
   transition: opacity 220ms ease;
 }
-.app[data-sun='off'] .sun-body {
+.app[data-sunsel='off'] .sun-body {
   opacity: 0.4;
   pointer-events: none;
 }
@@ -598,6 +598,17 @@ svg {
   stroke-width: 2;
   stroke-linecap: round;
   filter: drop-shadow(0 1px 2px oklch(0 0 0 / 0.5));
+}
+.overlay .sun-ui.is-dim {
+  opacity: 0.45;
+}
+.overlay .sun-num {
+  fill: #fbf3ea;
+  font: 600 11px var(--f-mono);
+  paint-order: stroke;
+  stroke: oklch(0 0 0 / 0.6);
+  stroke-width: 3px;
+  pointer-events: none;
 }
 .overlay .sun-line {
   stroke: oklch(1 0 0 / 0.45);
@@ -1618,4 +1629,76 @@ body.is-locked .app {
   40% { transform: translateX(5px); }
   60% { transform: translateX(-3px); }
   80% { transform: translateX(2px); }
+}
+
+/* ——— Camadas de luz ——— */
+.sun-layers {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-bottom: 4px;
+}
+.layer-chip {
+  display: inline-flex;
+  align-items: center;
+  height: 32px;
+  border-radius: 999px;
+  background: var(--surface-2);
+  box-shadow: inset 0 0 0 1px var(--line-soft);
+  transition: box-shadow 160ms ease, background 160ms ease, opacity 160ms ease;
+}
+.layer-chip.is-sel {
+  background: rgba(156, 20, 40, 0.22);
+  box-shadow: inset 0 0 0 1px rgba(230, 192, 122, 0.55);
+}
+.layer-chip.is-off .layer-pick {
+  opacity: 0.5;
+}
+.layer-pick {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  height: 100%;
+  padding: 0 4px 0 12px;
+  font-size: 13px;
+  font-weight: 500;
+  font-family: inherit;
+  color: var(--text);
+}
+.layer-dot {
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  box-shadow: 0 0 8px currentColor;
+}
+.layer-icon {
+  display: grid;
+  place-items: center;
+  width: 28px;
+  height: 100%;
+  color: var(--muted);
+  transition: color 140ms ease, transform 140ms var(--ease-out);
+}
+.layer-icon:last-child {
+  padding-right: 4px;
+}
+.layer-icon:hover {
+  color: var(--text);
+}
+.layer-icon:active,
+.layer-pick:active,
+.layer-add:active {
+  transform: scale(0.96);
+}
+.layer-add {
+  height: 32px;
+  padding: 0 12px;
+  border-radius: 999px;
+  font-size: 13px;
+  color: var(--accent);
+  box-shadow: inset 0 0 0 1px rgba(230, 192, 122, 0.35);
+  transition: background 140ms ease, transform 140ms var(--ease-out);
+}
+.layer-add:hover {
+  background: rgba(230, 192, 122, 0.08);
 }
