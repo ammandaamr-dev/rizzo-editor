@@ -2362,27 +2362,32 @@ body.is-locked .app {
 .step-card {
   width: min(480px, 100%);
 }
+.step-card {
+  max-height: min(92dvh, 900px);
+}
+.step-hint {
+  margin: -4px 0 0;
+}
 .step-thumbs {
-  display: flex;
-  gap: 6px;
-  overflow-x: auto;
-  padding-bottom: 4px;
-  flex: none;
-}
-.step-thumbs img,
-.step-more {
-  flex: none;
-  width: 64px;
-  height: 80px;
-  object-fit: cover;
-  border-radius: 8px;
-  background: var(--stage);
-}
-.step-more {
   display: grid;
-  place-items: center;
-  color: var(--muted);
-  font: 600 13px var(--f-mono);
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 6px;
+  overflow-y: auto;
+  flex: 1 1 auto;
+  min-height: 120px;
+  max-height: 52dvh;
+  overscroll-behavior: contain;
+  border-radius: var(--r-sm);
+}
+.step-thumbs .gal-card img {
+  width: 100%;
+  aspect-ratio: 4 / 5;
+  object-fit: cover;
+  display: block;
+}
+.step-thumbs .gal-card:not(.is-sel) img {
+  opacity: 0.28;
+  filter: grayscale(1);
 }
 .step-label {
   font: 500 11px var(--f-mono);
@@ -2449,4 +2454,80 @@ body.is-locked .app {
     transform-origin: center center;
     will-change: transform;
   }
+}
+
+/* ——— Pasta: mosaico grande e modelos de carrossel ——— */
+.sheet-grid.masonry {
+  display: block;
+  columns: 2;
+  column-gap: 8px;
+}
+@media (min-width: 821px) {
+  .sheet-grid.masonry {
+    columns: 3;
+  }
+}
+.sheet-grid.masonry .gal-card {
+  display: block;
+  width: 100%;
+  margin: 0 0 8px;
+  break-inside: avoid;
+}
+.sheet-grid.masonry img {
+  aspect-ratio: auto;
+  height: auto;
+  min-height: 80px;
+}
+.car-models {
+  margin-top: 18px;
+  padding-top: 14px;
+  border-top: 1px solid var(--line-soft);
+}
+.car-models[hidden] {
+  display: none;
+}
+.car-models-row {
+  display: flex;
+  gap: 12px;
+  overflow-x: auto;
+  padding: 4px 2px 8px;
+  scroll-snap-type: x mandatory;
+  overscroll-behavior-x: contain;
+}
+.car-model {
+  flex: none;
+  width: 260px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 10px;
+  text-align: left;
+  border-radius: var(--r-md);
+  background: var(--surface-2);
+  box-shadow: inset 0 0 0 1px var(--line);
+  scroll-snap-align: start;
+  transition: transform 160ms var(--ease-out);
+}
+.car-model:active {
+  transform: scale(0.97);
+}
+.car-model-strip {
+  display: flex;
+  gap: 2px;
+  min-height: 146px;
+  overflow: hidden;
+  border-radius: 4px;
+}
+.car-model-strip canvas {
+  flex: none;
+  display: block;
+}
+.car-model strong {
+  font-size: 14px;
+  color: var(--text);
+}
+.car-model small {
+  font-size: 11.5px;
+  line-height: 1.35;
+  color: var(--muted);
 }

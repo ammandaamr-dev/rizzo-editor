@@ -148,7 +148,7 @@ export async function makeZip(files: { name: string; blob: Blob; date: number }[
 }
 
 /** Miniatura pequena de uma imagem (para a galeria). */
-export async function makeThumb(blob: Blob, size = 360): Promise<Blob | null> {
+export async function makeThumb(blob: Blob, size = 720): Promise<Blob | null> {
   try {
     const bmp = await createImageBitmap(blob, { imageOrientation: 'from-image' } as ImageBitmapOptions);
     const k = Math.min(1, size / Math.max(bmp.width, bmp.height));

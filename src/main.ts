@@ -525,6 +525,7 @@ function renderSheetTab() {
   // galeria
   const grid = $('sheetGrid');
   grid.replaceChildren();
+  grid.classList.add('masonry');
   grid.classList.toggle('is-selecting', selecting);
   for (const ph of list) {
     const card = document.createElement('button');
@@ -574,6 +575,73 @@ function renderSheetTab() {
     sheetTab === 'orig'
       ? 'Adicione aqui as fotos da cliente que vocês vão editar. Depois é só tocar em cada uma para editar.'
       : 'Ainda não tem fotos prontas. Ao exportar, escolha esta pasta em "Guardar em pasta".';
+  renderCarModels();
+}
+
+// ———— Modelos de carrossel embaixo da galeria, já com as fotos da pasta
+const miniImgs = new Map<string, ImageBitmap>();
+let miniFolder = '';
+let miniGen = 0;
+async function renderCarModels() {
+  const wrap = $('carModels');
+  const row = $('carModelsRow');
+  const gen = ++miniGen;
+  const photos = carCandidatesFor('all').slice(0, 8);
+  wrap.hidden = selecting || !photos.length;
+  if (wrap.hidden) return;
+  if (miniFolder !== sheetFolder?.id) {
+    miniImgs.forEach((b) => b.close());
+    miniImgs.clear();
+    miniFolder = sheetFolder?.id ?? '';
+  }
+  $('carModelsInfo').textContent = sheetPhotos.some((p) => !isOrig(p)) ? 'Feito com as fotos prontas' : 'Prévia com as fotos originais';
+  row.replaceChildren();
+  const cards = LAYOUTS.map((l) => {
+    const b = document.createElement('button');
+    b.type = 'button';
+    b.className = 'car-model';
+    const strip = document.createElement('div');
+    strip.className = 'car-model-strip';
+    const name = document.createElement('strong');
+    name.textContent = l.label;
+    const hint = document.createElement('small');
+    hint.textContent = l.hint;
+    b.append(strip, name, hint);
+    b.onclick = () => {
+      carLayout = l.id;
+      sheetTab = 'car';
+      selecting = false;
+      selected.clear();
+      renderSheetTab();
+      autoPick();
+      $('folderSheet').querySelector('.sheet-body')?.scrollTo({ top: 0 });
+    };
+    row.append(b);
+    return { l, strip };
+  });
+  for (const p of photos) {
+    if (miniImgs.has(p.id)) continue;
+    try {
+      miniImgs.set(p.id, await createImageBitmap(p.thumb ?? p.blob, { imageOrientation: 'from-image' } as ImageBitmapOptions));
+    } catch {
+      /* foto que não abre: pula */
+    }
+    if (gen !== miniGen) return;
+  }
+  const items = photos.filter((p) => miniImgs.has(p.id)).map((p) => ({ id: p.id, ox: 0, oy: 0 }));
+  const S = 0.108;
+  for (const { l, strip } of cards) {
+    const lay = layoutCells(items, l.id, 0, (id) => {
+      const im = miniImgs.get(id)!;
+      return im.width / im.height;
+    });
+    for (let i = 0; i < Math.min(3, lay.slides); i++) {
+      const c = renderSlide(i, lay.cells, miniImgs, '#ffffff', S * Math.min(2, window.devicePixelRatio || 1));
+      c.style.width = `${SLIDE_W * S}px`;
+      c.style.height = `${SLIDE_H * S}px`;
+      strip.append(c);
+    }
+  }
 }
 
 async function deleteSelected() {
@@ -731,9 +799,14 @@ async function carImage(ph: SavedPhoto) {
   return c;
 }
 function carCandidates() {
-  const done = sheetPhotos.filter((p) => !isOrig(p));
-  if (carStyle === 'bw') return done.filter((p) => p.bw);
-  if (carStyle === 'color') return done.filter((p) => !p.bw);
+  return carCandidatesFor(carStyle);
+}
+function carCandidatesFor(style: typeof carStyle) {
+  let done = sheetPhotos.filter((p) => !isOrig(p));
+  // pasta sem fotos prontas ainda: usa as originais para dar a ideia
+  if (!done.length) done = sheetPhotos.filter(isOrig);
+  if (style === 'bw') return done.filter((p) => p.bw);
+  if (style === 'color') return done.filter((p) => !p.bw);
   return done;
 }
 async function ensureBwFlags() {
@@ -2732,36 +2805,64 @@ $('open2').onclick = () => $<HTMLInputElement>('pickFiles').click();
 // Escolher fotos na tela inicial: primeiro cria a pasta, depois as outras opções
 let pending: File[] = [];
 const stepUrls: string[] = [];
-$<HTMLInputElement>('pickFiles').onchange = () => {
+let keep: boolean[] = [];
+let stepGen = 0;
+function stepCount() {
+  const n = keep.filter(Boolean).length;
+  const off = pending.length - n;
+  $('stepInfo').textContent =
+    (n === 1 ? '1 foto selecionada' : `${n} fotos selecionadas`) + (off ? ` · ${off === 1 ? '1 tirada' : `${off} tiradas`}` : '');
+  const btn = $<HTMLButtonElement>('stepCreate');
+  btn.disabled = !n;
+  btn.textContent = n ? `Criar pasta com ${n === 1 ? '1 foto' : `${n} fotos`}` : 'Escolha pelo menos 1 foto';
+  $('stepSkip').hidden = n !== 1;
+}
+$<HTMLInputElement>('pickFiles').onchange = async () => {
   const input = $<HTMLInputElement>('pickFiles');
   pending = [...(input.files ?? [])].filter((f) => f.type.startsWith('image/') || /\.(heic|heif)$/i.test(f.name));
   input.value = '';
   if (!pending.length) return;
+  keep = pending.map(() => true);
   stepUrls.splice(0).forEach((u) => URL.revokeObjectURL(u));
-  $('stepInfo').textContent = pending.length === 1 ? '1 foto escolhida' : `${pending.length} fotos escolhidas`;
   const box = $('stepThumbs');
   box.replaceChildren();
-  for (const f of pending.slice(0, 12)) {
+  const imgs: HTMLImageElement[] = [];
+  pending.forEach((f, i) => {
+    const card = document.createElement('button');
+    card.type = 'button';
+    card.className = 'gal-card is-sel';
     const img = document.createElement('img');
-    const u = URL.createObjectURL(f);
-    stepUrls.push(u);
-    img.src = u;
-    img.alt = '';
-    box.append(img);
-  }
-  if (pending.length > 12) {
-    const more = document.createElement('span');
-    more.className = 'step-more';
-    more.textContent = `+${pending.length - 12}`;
-    box.append(more);
-  }
-  $('stepSkip').hidden = pending.length !== 1;
+    img.alt = f.name;
+    imgs.push(img);
+    const chk = document.createElement('span');
+    chk.className = 'gal-check';
+    chk.innerHTML = '<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12l5 5 9-10"/></svg>';
+    card.append(img, chk);
+    card.setAttribute('aria-pressed', 'true');
+    card.setAttribute('aria-label', `Foto ${i + 1}`);
+    card.onclick = () => {
+      keep[i] = !keep[i];
+      card.classList.toggle('is-sel', keep[i]);
+      card.setAttribute('aria-pressed', String(keep[i]));
+      stepCount();
+    };
+    box.append(card);
+  });
+  stepCount();
   const sh = $('stepSheet');
   sh.hidden = false;
   sh.classList.remove('is-closing');
-  const inp = $<HTMLInputElement>('stepName');
-  inp.value = '';
-  setTimeout(() => inp.focus(), 250);
+  $<HTMLInputElement>('stepName').value = '';
+  if (!isMobile()) setTimeout(() => $<HTMLInputElement>('stepName').focus(), 250);
+  // miniaturas leves, uma de cada vez (não pesa a memória do celular)
+  const gen = ++stepGen;
+  for (let i = 0; i < pending.length; i++) {
+    const t = await makeThumb(pending[i], 480);
+    if (gen !== stepGen) return;
+    const u = URL.createObjectURL(t ?? pending[i]);
+    stepUrls.push(u);
+    imgs[i].src = u;
+  }
 };
 function closeStep() {
   const sh = $('stepSheet');
@@ -2774,10 +2875,11 @@ function closeStep() {
 }
 $('stepClose').onclick = () => {
   pending = [];
+  stepGen++;
   closeStep();
 };
 $('stepSkip').onclick = () => {
-  const f = pending[0];
+  const f = pending.find((_, i) => keep[i]);
   pending = [];
   closeStep();
   if (f) openFile(f);
@@ -2793,8 +2895,10 @@ $('stepCreate').onclick = async () => {
   }
   const btn = $<HTMLButtonElement>('stepCreate');
   btn.disabled = true;
-  const files = pending;
+  const files = pending.filter((_, i) => keep[i]);
+  if (!files.length) return;
   pending = [];
+  stepGen++;
   try {
     const folder = await createFolder(name);
     localStorage.setItem('rizzo.lastFolder', folder.id);

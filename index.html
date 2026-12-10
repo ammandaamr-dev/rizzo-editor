@@ -311,6 +311,10 @@
             <div class="sheet-actions" id="galleryBar"></div>
             <div class="sheet-grid" id="sheetGrid"></div>
             <p class="hint" id="sheetEmpty" hidden></p>
+            <div class="car-models" id="carModels" hidden>
+              <div class="group-title">Modelos de carrossel <span class="car-count" id="carModelsInfo"></span></div>
+              <div class="car-models-row" id="carModelsRow"></div>
+            </div>
           </div>
           <div id="paneCar" hidden>
             <p class="hint" style="margin-top:0">Monte o carrossel para o Instagram (4:5). Toque nas fotos para escolher, use ‹ › para mudar a ordem e arraste dentro da prévia para reposicionar cada foto.</p>
@@ -361,6 +365,7 @@
           </div>
           <button class="icon-btn" id="stepClose" aria-label="Cancelar"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M6 6l12 12M18 6L6 18"/></svg></button>
         </div>
+        <p class="hint step-hint">Toque nas fotos que entraram por engano para tirar. Toque de novo para voltar.</p>
         <div class="step-thumbs" id="stepThumbs"></div>
         <label class="step-label" for="stepName">Nome da pasta</label>
         <input type="text" class="step-input" id="stepName" placeholder="Ex.: Ensaio Ana" maxlength="60" />
