@@ -1290,7 +1290,8 @@ function ratioValue(): number | null {
 function fit() {
   if (!previewCanvas) return;
   const r = stage.getBoundingClientRect();
-  const pad = isMobile() ? 12 : 40;
+  const pad = isMobile() ? 4 : 40;
+  resetZoom();
   const s = Math.min((r.width - pad * 2) / previewCanvas.width, (r.height - pad * 2) / previewCanvas.height);
   disp = { w: Math.max(1, Math.floor(previewCanvas.width * s)), h: Math.max(1, Math.floor(previewCanvas.height * s)) };
   frame.style.width = `${disp.w}px`;
@@ -2600,8 +2601,91 @@ function syncSegs() {
 }
 tabsEl.addEventListener('click', (e) => {
   const b = (e.target as HTMLElement).closest('button');
-  if (b) setTab(b.dataset.tab as typeof tab);
+  if (!b) return;
+  // no celular: tocar na aba aberta recolhe o painel; outra aba abre de novo
+  if (isMobile() && b.dataset.tab === tab) setPanelMin(app.dataset.panel !== 'min');
+  else {
+    setPanelMin(false);
+    setTab(b.dataset.tab as typeof tab);
+  }
 });
+function setPanelMin(min: boolean) {
+  app.dataset.panel = min ? 'min' : 'full';
+  $('panelGrip').setAttribute('aria-expanded', String(!min));
+  $('panelGrip').setAttribute('aria-label', min ? 'Abrir o painel' : 'Recolher o painel e ver a foto maior');
+}
+$('panelGrip').onclick = () => setPanelMin(app.dataset.panel !== 'min');
+
+// Zoom com dois dedos (celular). Toque duplo volta ao tamanho normal.
+let zoom = { z: 1, x: 0, y: 0 };
+let pinching = false;
+function applyZoom() {
+  frame.style.transform = zoom.z === 1 ? '' : `translate(${zoom.x}px, ${zoom.y}px) scale(${zoom.z})`;
+}
+function resetZoom() {
+  zoom = { z: 1, x: 0, y: 0 };
+  applyZoom();
+}
+{
+  let start: { d: number; cx: number; cy: number; z: number; x: number; y: number } | null = null;
+  let lastTap = 0;
+  const mid = (t: TouchList) => ({ cx: (t[0].clientX + t[1].clientX) / 2, cy: (t[0].clientY + t[1].clientY) / 2, d: Math.hypot(t[0].clientX - t[1].clientX, t[0].clientY - t[1].clientY) });
+  stage.addEventListener(
+    'touchstart',
+    (e) => {
+      if (e.touches.length === 2 && previewCanvas) {
+        pinching = true;
+        const m = mid(e.touches);
+        start = { ...m, z: zoom.z, x: zoom.x, y: zoom.y };
+        e.preventDefault();
+      }
+    },
+    { passive: false },
+  );
+  stage.addEventListener(
+    'touchmove',
+    (e) => {
+      if (!start || e.touches.length !== 2) return;
+      e.preventDefault();
+      const m = mid(e.touches);
+      const z = Math.min(5, Math.max(1, (start.z * m.d) / start.d));
+      // mantém o ponto entre os dedos parado e acompanha o arraste
+      const r = stage.getBoundingClientRect();
+      const ox = start.cx - (r.left + r.width / 2),
+        oy = start.cy - (r.top + r.height / 2);
+      const k = z / start.z;
+      zoom.z = z;
+      zoom.x = ox - (ox - start.x) * k + (m.cx - start.cx);
+      zoom.y = oy - (oy - start.y) * k + (m.cy - start.cy);
+      if (z === 1) zoom.x = zoom.y = 0;
+      applyZoom();
+    },
+    { passive: false },
+  );
+  const end = (e: TouchEvent) => {
+    if (start && e.touches.length < 2) {
+      start = null;
+      setTimeout(() => (pinching = false), 60);
+      if (zoom.z < 1.05) resetZoom();
+    }
+    if (e.touches.length === 0 && e.changedTouches.length === 1 && zoom.z > 1) {
+      const now = Date.now();
+      if (now - lastTap < 300) resetZoom();
+      lastTap = now;
+    }
+  };
+  stage.addEventListener('touchend', end);
+  stage.addEventListener('touchcancel', end);
+  // enquanto pinça, o primeiro dedo não pinta nem move o sol
+  for (const ev of ['pointermove', 'pointerdown'] as const)
+    overlay.addEventListener(
+      ev,
+      (e) => {
+        if (pinching) e.stopImmediatePropagation();
+      },
+      { capture: true },
+    );
+}
 
 // ———————————————————————————————— Barra superior
 $('undo').onclick = () => {
