@@ -21,24 +21,30 @@ export interface RecentEntry {
 let dbp: Promise<IDBDatabase> | null = null;
 function db(): Promise<IDBDatabase> {
   dbp ??= new Promise((resolve, reject) => {
-    const req = indexedDB.open('rizzo', 1);
-    req.onupgradeneeded = () => req.result.createObjectStore('recent', { keyPath: 'id' });
+    const req = indexedDB.open('rizzo', 2);
+    req.onupgradeneeded = () => {
+      const d = req.result;
+      if (!d.objectStoreNames.contains('recent')) d.createObjectStore('recent', { keyPath: 'id' });
+      if (!d.objectStoreNames.contains('folders')) d.createObjectStore('folders', { keyPath: 'id' });
+      if (!d.objectStoreNames.contains('saved')) d.createObjectStore('saved', { keyPath: 'id' }).createIndex('folder', 'folderId');
+    };
     req.onsuccess = () => resolve(req.result);
     req.onerror = () => reject(req.error);
   });
   return dbp;
 }
 
-async function tx<T>(mode: IDBTransactionMode, fn: (s: IDBObjectStore) => IDBRequest<T> | void): Promise<T | undefined> {
+export async function txs<T>(store: string, mode: IDBTransactionMode, fn: (s: IDBObjectStore) => IDBRequest<T> | void): Promise<T | undefined> {
   const d = await db();
   return new Promise((resolve, reject) => {
-    const t = d.transaction('recent', mode);
-    const r = fn(t.objectStore('recent'));
+    const t = d.transaction(store, mode);
+    const r = fn(t.objectStore(store));
     t.oncomplete = () => resolve(r ? r.result : undefined);
     t.onerror = () => reject(t.error);
     t.onabort = () => reject(t.error);
   });
 }
+const tx = <T>(mode: IDBTransactionMode, fn: (s: IDBObjectStore) => IDBRequest<T> | void) => txs<T>('recent', mode, fn);
 
 export const putRecent = (e: RecentEntry) => tx('readwrite', (s) => void s.put(e));
 export const getRecent = (id: string) => tx<RecentEntry>('readonly', (s) => s.get(id));

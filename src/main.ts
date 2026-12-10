@@ -1,5 +1,6 @@
 import './style.css';
 import { setupGate } from './gate';
+import { createFolder, deleteFolder, deletePhoto, fmtBytes, listFolders, makeZip, photosIn, savePhoto, storageInfo, type Folder } from './folders';
 import { DEFAULT_GEO, RATIOS, fitRatio, frameSize, geoMatrix, outSize, renderGeo, rotCrop, rotPoint, sameGeo, type Crop, type Geo } from './geo';
 import { putRecent, getRecent, deleteRecent, listRecent, daysLeft, newId, type RecentEntry } from './recent';
 setupGate();
@@ -193,6 +194,7 @@ async function saveNow() {
 
 const thumbUrls: string[] = [];
 async function renderRecent() {
+  void renderFolders();
   const box = $('recent');
   const grid = $('recentGrid');
   let list: RecentEntry[] = [];
@@ -276,6 +278,225 @@ async function openRecent(id: string) {
     toast('Não consegui abrir essa foto');
   }
 }
+
+// ———————————————————————————————— Pastas
+let folders: Folder[] = [];
+const isIOS = () => /iPad|iPhone|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+async function refreshFolders() {
+  try {
+    folders = await listFolders();
+  } catch {
+    folders = [];
+  }
+  fillFolderSelect();
+}
+function fillFolderSelect() {
+  const sel = $<HTMLSelectElement>('folderSel');
+  const last = localStorage.getItem('rizzo.lastFolder') ?? '';
+  sel.replaceChildren();
+  const opt = (v: string, t: string) => {
+    const o = document.createElement('option');
+    o.value = v;
+    o.textContent = t;
+    sel.append(o);
+  };
+  opt('', 'Não guardar (só baixar)');
+  for (const f of folders) opt(f.id, `📁 ${f.name}`);
+  opt('__new', '+ Nova pasta…');
+  sel.value = folders.some((f) => f.id === last) ? last : '';
+  updateExportLabel();
+}
+function updateExportLabel() {
+  const v = $<HTMLSelectElement>('folderSel').value;
+  $('doExport').textContent = v && v !== '__new' ? 'Salvar na pasta' : 'Baixar';
+}
+$<HTMLSelectElement>('folderSel').onchange = () => {
+  const sel = $<HTMLSelectElement>('folderSel');
+  if (sel.value === '__new') {
+    $('popNewRow').hidden = false;
+    $<HTMLInputElement>('popNewName').focus();
+  } else {
+    $('popNewRow').hidden = true;
+    localStorage.setItem('rizzo.lastFolder', sel.value);
+  }
+  updateExportLabel();
+};
+async function newFolderFrom(input: HTMLInputElement, row: HTMLElement) {
+  const name = input.value.trim();
+  if (!name) {
+    input.focus();
+    return null;
+  }
+  const f = await createFolder(name);
+  input.value = '';
+  row.hidden = true;
+  localStorage.setItem('rizzo.lastFolder', f.id);
+  await refreshFolders();
+  toast(`Pasta "${f.name}" criada`);
+  return f;
+}
+$('popNewOk').onclick = () => newFolderFrom($<HTMLInputElement>('popNewName'), $('popNewRow'));
+$<HTMLInputElement>('popNewName').onkeydown = (e) => e.key === 'Enter' && $('popNewOk').click();
+$('homeNew').onclick = () => {
+  $('homeNewRow').hidden = false;
+  $<HTMLInputElement>('homeNewName').focus();
+};
+$('homeNewOk').onclick = async () => {
+  if (await newFolderFrom($<HTMLInputElement>('homeNewName'), $('homeNewRow'))) renderFolders();
+};
+$<HTMLInputElement>('homeNewName').onkeydown = (e) => e.key === 'Enter' && $('homeNewOk').click();
+
+const folderUrls: string[] = [];
+async function renderFolders() {
+  await refreshFolders();
+  folderUrls.splice(0).forEach((u) => URL.revokeObjectURL(u));
+  const grid = $('folderGrid');
+  grid.replaceChildren();
+  if (!folders.length) {
+    const p = document.createElement('p');
+    p.className = 'hint folder-empty';
+    p.textContent = 'Crie uma pasta para cada ensaio ou cliente. Na hora de exportar, escolha a pasta e as fotos ficam guardadas aqui.';
+    grid.append(p);
+  }
+  for (const f of folders) {
+    const photos = await photosIn(f.id);
+    const b = document.createElement('button');
+    b.className = 'folder-card';
+    b.type = 'button';
+    const cover = document.createElement('div');
+    cover.className = 'folder-cover';
+    for (const ph of photos.slice(0, 3)) {
+      const img = document.createElement('img');
+      const u = URL.createObjectURL(ph.thumb ?? ph.blob);
+      folderUrls.push(u);
+      img.src = u;
+      img.alt = '';
+      cover.append(img);
+    }
+    if (!photos.length) cover.innerHTML = '<svg viewBox="0 0 24 24" width="28" height="28" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg>';
+    const meta = document.createElement('span');
+    meta.className = 'recent-meta';
+    const nm = document.createElement('span');
+    nm.className = 'recent-name';
+    nm.textContent = f.name;
+    const cnt = document.createElement('small');
+    cnt.textContent = photos.length === 1 ? '1 foto' : `${photos.length} fotos`;
+    meta.append(nm, cnt);
+    b.append(cover, meta);
+    b.onclick = () => openFolder(f);
+    grid.append(b);
+  }
+  const info = await storageInfo();
+  const note = $('storageNote');
+  note.textContent = folders.length
+    ? `As fotos das pastas ficam neste aparelho até você apagar (usando ${fmtBytes(info.used)}).` +
+      (isIOS() && !info.persisted ? ' No iPhone, adicione o app à Tela de Início para o sistema não limpar as fotos.' : '')
+    : '';
+}
+
+let sheetFolder: Folder | null = null;
+const sheetUrls: string[] = [];
+async function openFolder(f: Folder) {
+  sheetFolder = f;
+  const photos = await photosIn(f.id);
+  sheetUrls.splice(0).forEach((u) => URL.revokeObjectURL(u));
+  $('sheetTitle').textContent = f.name;
+  const size = photos.reduce((a, p) => a + p.blob.size, 0);
+  $('sheetInfo').textContent = `${photos.length === 1 ? '1 foto' : `${photos.length} fotos`} · ${fmtBytes(size)}`;
+  const grid = $('sheetGrid');
+  grid.replaceChildren();
+  $('sheetEmpty').hidden = photos.length > 0;
+  $<HTMLButtonElement>('sheetShare').disabled = !photos.length;
+  $<HTMLButtonElement>('sheetZip').disabled = !photos.length;
+  $('sheetShare').hidden = !(isMobile() && 'canShare' in navigator);
+  for (const ph of photos) {
+    const card = document.createElement('div');
+    card.className = 'recent-card';
+    const img = document.createElement('img');
+    const u = URL.createObjectURL(ph.thumb ?? ph.blob);
+    sheetUrls.push(u);
+    img.src = u;
+    img.alt = ph.name;
+    const del = document.createElement('button');
+    del.className = 'recent-del';
+    del.setAttribute('aria-label', `Apagar ${ph.name}`);
+    del.innerHTML = '<svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M6 6l12 12M18 6L6 18"/></svg>';
+    del.onclick = async () => {
+      if (!confirm(`Apagar "${ph.name}" desta pasta?`)) return;
+      await deletePhoto(ph.id);
+      openFolder(f);
+      renderFolders();
+    };
+    card.append(img, del);
+    grid.append(card);
+  }
+  const sh = $('folderSheet');
+  if (sh.hidden) {
+    sh.hidden = false;
+    sh.classList.remove('is-closing');
+  }
+}
+function closeSheet() {
+  const sh = $('folderSheet');
+  if (sh.hidden) return;
+  sh.classList.add('is-closing');
+  setTimeout(() => {
+    sh.hidden = true;
+    sh.classList.remove('is-closing');
+  }, 180);
+}
+$('sheetClose').onclick = closeSheet;
+$('folderSheet').addEventListener('pointerdown', (e) => e.target === e.currentTarget && closeSheet());
+const safeName = (n: string) => n.replace(/[\\/:*?"<>|]+/g, '-').trim() || 'pasta';
+function download(blob: Blob, name: string) {
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(blob);
+  a.download = name;
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(a.href), 8000);
+}
+$('sheetZip').onclick = async () => {
+  if (!sheetFolder) return;
+  const btn = $<HTMLButtonElement>('sheetZip');
+  btn.disabled = true;
+  const label = btn.textContent;
+  btn.textContent = 'Montando ZIP…';
+  try {
+    const photos = await photosIn(sheetFolder.id);
+    const zip = await makeZip(photos.map((p) => ({ name: p.name, blob: p.blob, date: p.created })));
+    download(zip, `${safeName(sheetFolder.name)}.zip`);
+    toast(`ZIP pronto: ${photos.length} fotos`);
+  } catch (err) {
+    toast(`Erro ao montar o ZIP: ${(err as Error).message}`);
+  } finally {
+    btn.disabled = false;
+    btn.textContent = label;
+  }
+};
+$('sheetShare').onclick = async () => {
+  if (!sheetFolder) return;
+  const photos = await photosIn(sheetFolder.id);
+  const files = photos.map((p) => new File([p.blob], p.name, { type: p.blob.type }));
+  try {
+    if (navigator.canShare?.({ files })) {
+      await navigator.share({ files });
+      toast('Escolha "Salvar imagens" para ir para as fotos do celular');
+      return;
+    }
+  } catch (err) {
+    if ((err as Error).name === 'AbortError') return;
+  }
+  toast('Este celular não deixa mandar tudo de uma vez. Use o ZIP.');
+};
+$('sheetDelete').onclick = async () => {
+  if (!sheetFolder) return;
+  if (!confirm(`Apagar a pasta "${sheetFolder.name}" e todas as fotos dela? Não dá para desfazer.`)) return;
+  await deleteFolder(sheetFolder.id);
+  if (localStorage.getItem('rizzo.lastFolder') === sheetFolder.id) localStorage.removeItem('rizzo.lastFolder');
+  closeSheet();
+  renderFolders();
+  toast('Pasta apagada');
+};
 
 async function goHome() {
   if (saveTimer || thumbWanted) await saveNow();
@@ -2007,10 +2228,31 @@ $('doExport').onclick = async () => {
     ex.setMask(maskS, maskB);
     ex.render(state);
     const blob: Blob | null = await new Promise((r) => c.toBlob(r, fmt, exportQ === 'small' ? 0.82 : 0.97));
+    const folderId = $<HTMLSelectElement>('folderSel').value;
+    let thumb: Blob | null = null;
+    if (folderId && folderId !== '__new') {
+      const t = document.createElement('canvas');
+      const k = 360 / Math.max(w, h);
+      t.width = Math.max(1, Math.round(w * k));
+      t.height = Math.max(1, Math.round(h * k));
+      t.getContext('2d')!.drawImage(c, 0, 0, t.width, t.height);
+      thumb = await new Promise((r) => t.toBlob(r, 'image/jpeg', 0.8));
+    }
     ex.dispose();
     if (!blob) throw new Error('falha ao gerar o arquivo');
     const ext = fmt === 'image/png' ? 'png' : fmt === 'image/webp' ? 'webp' : 'jpg';
     const name = `${fileName}-rizzo.${ext}`;
+    if (folderId === '__new') {
+      toast('Digite o nome da nova pasta e toque em Criar');
+      return;
+    }
+    if (folderId) {
+      const f = folders.find((x) => x.id === folderId);
+      await savePhoto(folderId, name, blob, thumb);
+      closePop();
+      toast(`Guardada na pasta "${f?.name ?? ''}"`);
+      return;
+    }
     // No celular: abre o menu de compartilhar, que tem "Salvar imagem" (vai para a galeria)
     if (isMobile() && navigator.canShare) {
       const file = new File([blob], name, { type: blob.type });
@@ -2036,7 +2278,7 @@ $('doExport').onclick = async () => {
     toast(`Erro ao exportar: ${(err as Error).message}`);
   } finally {
     btn.disabled = false;
-    btn.textContent = 'Baixar';
+    updateExportLabel();
   }
 };
 
@@ -2068,7 +2310,10 @@ window.addEventListener('keydown', (e) => {
     if (previewCanvas) openPop();
   } else if (mod) return;
   else if (e.key === '\\') setCompare(true);
-  else if (e.key === 'Escape') closePop();
+  else if (e.key === 'Escape') {
+    closePop();
+    closeSheet();
+  }
   else if (t.getAttribute('role') === 'slider') return;
   else if (e.key === '1') setTab('filters');
   else if (e.key === '2') setTab('adjust');
