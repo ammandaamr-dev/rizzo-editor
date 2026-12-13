@@ -1802,13 +1802,13 @@ $('curves').append(curves.el);
 
 // ———————————————————————————————— Painel: desfoque
 const blurSliders: Record<string, Slider> = {};
-function blurSlider(key: 'amount' | 'radius' | 'feather' | 'angle', label: string, min: number, max: number, unit = '') {
+function blurSlider(key: 'amount' | 'radius' | 'feather' | 'angle' | 'bokeh', label: string, min: number, max: number, unit = '') {
   const s = slider({
     label,
     min,
     max,
-    value: state.blur[key],
-    def: defaultState().blur[key],
+    value: state.blur[key] ?? 60,
+    def: defaultState().blur[key] ?? 60,
     unit,
     onInput: (v) => {
       state.blur[key] = v;
@@ -1825,6 +1825,7 @@ function blurSlider(key: 'amount' | 'radius' | 'feather' | 'angle', label: strin
   $('blurSliders').append(s.el);
 }
 blurSlider('amount', 'Intensidade do desfoque', 0, 100);
+blurSlider('bokeh', 'Bolinhas de luz (bokeh)', 0, 100);
 blurSlider('radius', 'Tamanho da área nítida', 0, 100);
 blurSlider('feather', 'Suavidade da transição', 0, 100);
 blurSlider('angle', 'Ângulo da faixa', -90, 90, '°');
@@ -2633,7 +2634,7 @@ function syncUI(animate = false) {
   app.dataset.cropping = cropping ? 'on' : 'off';
   intensity.set(state.intensity, animate);
   autoAmount.set(state.auto.amount, animate);
-  for (const k of ['amount', 'radius', 'feather', 'angle'] as const) blurSliders[k].set(state.blur[k], animate);
+  for (const k of ['amount', 'radius', 'feather', 'angle', 'bokeh'] as const) blurSliders[k].set(state.blur[k] ?? 60, animate);
   $<HTMLInputElement>('autoSwitch').checked = state.auto.on;
   $('auto').setAttribute('aria-pressed', String(state.auto.on));
   $<HTMLInputElement>('blurOn').checked = state.blur.enabled;
@@ -3214,6 +3215,9 @@ function toast(msg: string) {
   clearTimeout(toastTimer);
   toastTimer = window.setTimeout(() => toastEl.classList.remove('is-on'), 2200);
 }
+
+// ———————————————————————————————— Sem zoom da página (iPhone ignora user-scalable=no)
+for (const ev of ['gesturestart', 'gesturechange'] as const) document.addEventListener(ev, (e) => e.preventDefault(), { passive: false });
 
 // ———————————————————————————————— Atalhos
 window.addEventListener('keydown', (e) => {

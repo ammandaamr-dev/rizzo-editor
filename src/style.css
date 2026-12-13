@@ -2609,3 +2609,132 @@ body.is-locked .app {
 .app[data-cropping='on'] .wm-preview {
   display: none;
 }
+
+/* ——— Sem zoom da página ao tocar duas vezes (o zoom da foto continua com dois dedos) ——— */
+html,
+body {
+  touch-action: manipulation;
+  -webkit-text-size-adjust: 100%;
+}
+.tab-ico {
+  display: none;
+}
+
+/* ——— Celular: controles menores e com cara mais tecnológica, foto maior ——— */
+@media (max-width: 820px) {
+  :root {
+    --panel-h: min(29dvh, 240px);
+  }
+  .app {
+    grid-template-rows: calc(44px + env(safe-area-inset-top)) minmax(0, 1fr) auto;
+  }
+  .topbar {
+    gap: 4px;
+    background: linear-gradient(180deg, rgba(10, 8, 9, 0.92), rgba(10, 8, 9, 0.75));
+    backdrop-filter: blur(12px);
+    border-bottom: 1px solid rgba(230, 192, 122, 0.12);
+  }
+  .icon-btn,
+  .chip-btn {
+    width: 34px;
+    height: 34px;
+    border-radius: 9px;
+    background: transparent;
+    box-shadow: none;
+  }
+  .icon-btn svg,
+  .chip-btn svg {
+    width: 17px;
+    height: 17px;
+    stroke-width: 1.6;
+  }
+  .chip-btn[aria-pressed='true'] {
+    color: var(--accent);
+    background: rgba(230, 192, 122, 0.1);
+    box-shadow: inset 0 0 0 1px rgba(230, 192, 122, 0.45);
+  }
+  .top-right .ghost-btn,
+  .top-right .primary-btn {
+    height: 30px;
+    padding: 0 11px;
+    border-radius: 8px;
+    font: 600 10.5px var(--f-mono);
+    letter-spacing: 0.12em;
+    text-transform: uppercase;
+  }
+  .top-right .ghost-btn {
+    background: transparent;
+    box-shadow: inset 0 0 0 1px rgba(251, 243, 234, 0.18);
+  }
+
+  /* abas: ícone + rótulo pequeno em mono */
+  .tabs {
+    background: rgba(10, 8, 9, 0.9);
+    border-top: 1px solid rgba(230, 192, 122, 0.12);
+  }
+  .tabs button {
+    height: 46px;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 3px;
+    font: 500 9.5px var(--f-mono);
+    letter-spacing: 0.14em;
+    text-transform: uppercase;
+  }
+  .tab-ico {
+    display: block;
+    line-height: 0;
+  }
+  .tab-ico svg {
+    width: 18px;
+    height: 18px;
+    fill: none;
+    stroke: currentColor;
+    stroke-width: 1.5;
+    stroke-linecap: round;
+    stroke-linejoin: round;
+  }
+  .tabs button.is-on .tab-ico svg {
+    filter: drop-shadow(0 0 6px rgba(230, 192, 122, 0.55));
+  }
+  .panel-grip {
+    height: 14px;
+  }
+  .panel-grip span {
+    width: 30px;
+    height: 3px;
+  }
+  .pane {
+    padding: 2px 14px 12px;
+  }
+  .groups {
+    padding: 6px 14px;
+    margin: 0 -14px;
+    gap: 6px;
+  }
+  .groups button {
+    height: 26px;
+    padding: 0 11px;
+    border-radius: 7px;
+    font: 500 11px var(--f-mono);
+    letter-spacing: 0.06em;
+  }
+  .filter-grid,
+  .sun-grid {
+    grid-auto-columns: 62px;
+    gap: 8px;
+    margin: 0 -14px;
+    padding: 2px 14px 8px;
+  }
+  .filter .name {
+    font-size: 10.5px;
+  }
+  /* não deixa a faixa de grupos e as miniaturas serem espremidas (cortava os nomes) */
+  .groups,
+  .filter-grid,
+  .sun-grid {
+    flex: none;
+  }
+}

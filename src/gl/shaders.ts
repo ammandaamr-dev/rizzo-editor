@@ -284,9 +284,8 @@ void main() {
   float m = 0.0;
   if (uBlurOn) {
     m = blurMask(p);
-    vec3 mid = texture(uMid, vUv).rgb;
-    vec3 full = texture(uFull, vUv).rgb;
-    c = m < 0.5 ? mix(c, mid, m * 2.0) : mix(mid, full, m * 2.0 - 1.0);
+    // uFull = desfoque de lente (bokeh) já com o tamanho certo em cada ponto
+    c = mix(c, texture(uFull, vUv).rgb, smoothstep(0.0, 0.45, m));
   }
 
   // Desfoque de movimento: média ao longo de uma direção (como câmera ou objeto em movimento)
@@ -354,4 +353,65 @@ void main() {
   // dithering: tira as "faixas" em céu, água e degradês (meio degrau de 8 bits, invisível)
   c += (hash(gl_FragCoord.xy) + hash(gl_FragCoord.xy + 31.7) - 1.0) / 255.0;
   o = vec4(clamp(c, 0.0, 1.0), 1.0);
+}`;
+
+
+// ——— Desfoque de lente (bokeh) ———
+// 1) COC: guarda no alfa quanto cada ponto deve desfocar (0 = nítido, 1 = máximo)
+export const COC = /* glsl */ `#version 300 es
+precision highp float;
+in vec2 vUv;
+out vec4 o;
+uniform sampler2D uTex, uMaskS, uMaskB;
+uniform bool uInvert, uHasMask;
+uniform int uShape;
+uniform vec2 uCenter, uSize;
+uniform float uRadius, uFeather, uAngle;
+float blurMask(vec2 p) {
+  float m = 1.0;
+  if (uShape != 2) {
+    vec2 d = (p - uCenter) * uSize / min(uSize.x, uSize.y);
+    float dist = uShape == 0 ? length(d) : abs(dot(d, vec2(-sin(uAngle), cos(uAngle))));
+    m = smoothstep(uRadius, uRadius + uFeather, dist);
+  }
+  if (uInvert) m = 1.0 - m;
+  if (uHasMask) m = clamp(m - texture(uMaskS, vUv).a + texture(uMaskB, vUv).a, 0.0, 1.0);
+  return m;
+}
+void main() {
+  o = vec4(texture(uTex, vUv).rgb, blurMask(vec2(vUv.x, 1.0 - vUv.y)));
+}`;
+
+// 2) BOKEH: disco de lente com raio variável. Só usa vizinhos que também estão desfocados
+//    (a pessoa nítida não "vaza" para o fundo, sem auréola) e realça as luzes como bolinhas.
+export const BOKEH = /* glsl */ `#version 300 es
+precision highp float;
+in vec2 vUv;
+out vec4 o;
+uniform sampler2D uTex; // rgb + quanto desfocar (alfa)
+uniform vec2 uTexel;
+uniform float uR;  // raio máximo em texels deste nível
+uniform float uHi; // força das bolinhas de luz 0..1
+float hash(vec2 p) { return fract(sin(dot(p, vec2(12.9898, 78.233))) * 43758.5453); }
+void main() {
+  vec4 cc = texture(uTex, vUv);
+  float cocC = cc.a * uR;
+  vec3 acc = pow(cc.rgb, vec3(2.2));
+  float ws = 1.0;
+  float rot = hash(gl_FragCoord.xy) * 6.2831853;
+  const int N = 128;
+  for (int i = 0; i < N; i++) {
+    float fi = float(i) + 0.5;
+    float r = sqrt(fi / float(N)) * uR;
+    if (r > cocC + 1.0) break;
+    float a = fi * 2.39996323 + rot;
+    vec4 s = texture(uTex, vUv + vec2(cos(a), sin(a)) * r * uTexel);
+    float w = clamp(min(s.a * uR, cocC) - r + 1.0, 0.0, 1.0);
+    vec3 sl = pow(s.rgb, vec3(2.2));
+    float L = dot(sl, vec3(0.2126, 0.7152, 0.0722));
+    w *= 1.0 + uHi * 14.0 * smoothstep(0.25, 0.9, L);
+    acc += sl * w;
+    ws += w;
+  }
+  o = vec4(pow(acc / ws, vec3(1.0 / 2.2)), cc.a);
 }`;

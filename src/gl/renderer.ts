@@ -1,4 +1,4 @@
-import { VERT, COPY, GRADE, BLUR, COMPOSITE } from './shaders';
+import { VERT, COPY, GRADE, BLUR, COMPOSITE, COC, BOKEH } from './shaders';
 import type { Lut } from '../color/lut';
 import type { EditState } from '../state';
 import { sunColor } from '../color/sun';
@@ -21,7 +21,7 @@ export interface RenderOpts {
 /** Pipeline: fonte → cor (grade) → desfoque (2 níveis) → composição (máscara, vinheta, grão). */
 export class Renderer {
   readonly gl: WebGL2RenderingContext;
-  private progs: Record<'copy' | 'grade' | 'blur' | 'comp', Prog>;
+  private progs: Record<'copy' | 'grade' | 'blur' | 'comp' | 'coc' | 'bokeh', Prog>;
   private src: WebGLTexture;
   private curveTex: WebGLTexture;
   private lutTex: WebGLTexture;
@@ -51,7 +51,7 @@ export class Renderer {
     if (!gl) throw new Error('Seu navegador não suporta WebGL2.');
     this.gl = gl;
     const mk = (fs: string) => this.program(VERT, fs);
-    this.progs = { copy: mk(COPY), grade: mk(GRADE), blur: mk(BLUR), comp: mk(COMPOSITE) };
+    this.progs = { copy: mk(COPY), grade: mk(GRADE), blur: mk(BLUR), comp: mk(COMPOSITE), coc: mk(COC), bokeh: mk(BOKEH) };
 
     this.vao = gl.createVertexArray()!;
     gl.bindVertexArray(this.vao);
@@ -184,6 +184,7 @@ export class Renderer {
   setMask(sharp: HTMLCanvasElement | null, blur: HTMLCanvasElement | null) {
     const gl = this.gl;
     this.hasMask = !!(sharp && blur);
+    this.maskVer++;
     if (!sharp || !blur) return;
     gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, true);
     for (const [t, c] of [[this.maskS, sharp], [this.maskB, blur]] as const) {
@@ -244,6 +245,70 @@ export class Renderer {
     return out;
   }
   private downDone = new Set<number>();
+  private maskVer = 0;
+
+  /** Imagem reduzida 2^level vezes (reaproveita os níveis já feitos). */
+  private down(input: Target, level: number): Target {
+    let cur = input;
+    for (let l = 1; l <= level; l++) {
+      const t = this.target(`down${l}`, this.w / 2 ** l, this.h / 2 ** l);
+      if (!this.downDone.has(l)) {
+        const prev = cur;
+        this.draw(this.progs.copy, t, (u) => {
+          this.bind(0, prev.tex, u.uTex);
+          this.gl.uniform2f(u.uTexel, 1 / prev.w, 1 / prev.h);
+        });
+        this.downDone.add(l);
+      }
+      cur = t;
+    }
+    return cur;
+  }
+
+  /** Desfoque de lente: raio máximo rFull (px da imagem cheia), varia ponto a ponto pela máscara. */
+  private lensBlur(grade: Target, rFull: number, s: EditState): Target {
+    const gl = this.gl;
+    const b = s.blur;
+    let level = 0;
+    while (rFull / 2 ** level > 24 && level < 4) level++;
+    const src = this.down(grade, level);
+    const r = rFull / 2 ** level;
+    const coc = this.target('coc', src.w, src.h);
+    this.draw(this.progs.coc, coc, (u) => {
+      this.bind(0, src.tex, u.uTex);
+      this.bind(3, this.maskS, u.uMaskS);
+      this.bind(4, this.maskB, u.uMaskB);
+      gl.uniform1i(u.uInvert, b.invert ? 1 : 0);
+      gl.uniform1i(u.uHasMask, this.hasMask ? 1 : 0);
+      gl.uniform1i(u.uShape, b.shape === 'radial' ? 0 : b.shape === 'linear' ? 1 : 2);
+      gl.uniform2f(u.uCenter, b.cx, b.cy);
+      gl.uniform2f(u.uSize, this.w, this.h);
+      gl.uniform1f(u.uRadius, (b.radius / 100) * 0.8);
+      gl.uniform1f(u.uFeather, (b.feather / 100) * 0.6 + 0.01);
+      gl.uniform1f(u.uAngle, (b.angle * Math.PI) / 180);
+    });
+    const bok = this.target('bokeh', src.w, src.h);
+    this.draw(this.progs.bokeh, bok, (u) => {
+      this.bind(0, coc.tex, u.uTex);
+      gl.uniform2f(u.uTexel, 1 / coc.w, 1 / coc.h);
+      gl.uniform1f(u.uR, r);
+      gl.uniform1f(u.uHi, (b.bokeh ?? 60) / 100);
+    });
+    // passada leve para tirar o "chuvisco" da amostragem
+    const tmp = this.target('bokehtmp', src.w, src.h);
+    const out = this.target('full', src.w, src.h);
+    this.draw(this.progs.blur, tmp, (u) => {
+      this.bind(0, bok.tex, u.uTex);
+      gl.uniform2f(u.uDir, 1 / bok.w, 0);
+      gl.uniform1f(u.uSigma, 0.9);
+    });
+    this.draw(this.progs.blur, out, (u) => {
+      this.bind(0, tmp.tex, u.uTex);
+      gl.uniform2f(u.uDir, 0, 1 / tmp.h);
+      gl.uniform1f(u.uSigma, 0.9);
+    });
+    return out;
+  }
 
   render(s: EditState, opts: RenderOpts = {}, out: Target | null = null) {
     const gl = this.gl;
@@ -295,15 +360,13 @@ export class Renderer {
     let mid = grade;
     let full = grade;
     if (b.enabled && sigma > 0.3) {
-      const bk = `${sigma.toFixed(3)}`;
+      const bk = JSON.stringify([sigma.toFixed(3), b.shape, b.cx, b.cy, b.radius, b.feather, b.angle, b.invert, b.bokeh, this.maskVer]);
       if (bk !== this.blurKey) {
         this.blurKey = bk;
-        this.downDone.clear();
-        this.gaussian(grade, sigma * 0.4, 'mid');
-        this.gaussian(grade, sigma, 'full');
+        this.lensBlur(grade, sigma * 1.8, s);
       }
-      mid = this.targets.get('mid')!;
       full = this.targets.get('full')!;
+      mid = full;
     }
 
     let glowT = grade;

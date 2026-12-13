@@ -48,6 +48,7 @@ export interface Blur {
   feather: number; // 0..100
   angle: number; // graus
   invert: boolean;
+  bokeh?: number; // 0..100 bolinhas de luz no fundo
 }
 
 export interface Auto {
@@ -115,6 +116,7 @@ export function defaultState(): EditState {
       feather: 30,
       angle: 0,
       invert: false,
+      bokeh: 60,
     },
     auto: { on: false, amount: 100, lo: [0, 0, 0], hi: [1, 1, 1] },
     suns: [{ ...SUN_OFF }],
