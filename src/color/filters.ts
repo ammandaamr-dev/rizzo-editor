@@ -1,6 +1,7 @@
 // Filtros: cada um é uma "receita" de cor (curvas, matiz, tonalização) que vira
 // uma LUT 3D. Nomes e looks originais, inspirados em estilos populares de edição.
 import type { Recipe } from './lut';
+import type { Adjust } from '../state';
 
 export interface FilterDef {
   id: string;
@@ -9,11 +10,29 @@ export interface FilterDef {
   /** Inspiração, mostrada como dica */
   hint: string;
   recipe: Recipe;
+  /** Ajustes que o filtro liga junto (ex.: vinheta). Voltam ao normal ao trocar de filtro. */
+  adjust?: Partial<Adjust>;
 }
 
-export const GROUPS = ['Natural', 'Filme', 'Moody', 'Cinema', 'Vintage', 'P&B'] as const;
+export const GROUPS = ['Natal', 'Natural', 'Filme', 'Moody', 'Cinema', 'Vintage', 'P&B'] as const;
 
 export const FILTERS: FilterDef[] = [
+  // ——— Natal: tirado da edição da Amanda (IMG_5306 x original IMG_5307) ———
+  {
+    id: 'natal',
+    name: 'Natal',
+    group: 'Natal',
+    hint: 'Luzes douradas, pele quente, mais contraste e cantos escuros',
+    recipe: {
+      curves: {
+        r: [[0, 0], [0.15, 0.19], [0.35, 0.455], [0.6, 0.765], [0.85, 0.94], [1, 0.975]],
+        g: [[0, 0], [0.15, 0.15], [0.35, 0.39], [0.6, 0.69], [0.85, 0.83], [1, 0.95]],
+        b: [[0, 0], [0.15, 0.145], [0.35, 0.38], [0.6, 0.69], [0.85, 0.785], [1, 0.92]],
+      },
+      sat: 1.145,
+    },
+    adjust: { vignette: -52 },
+  },
   // ——— Natural / limpo ———
   {
     id: 'brisa',

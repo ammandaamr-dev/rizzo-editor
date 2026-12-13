@@ -1564,6 +1564,12 @@ function pickTile(t: Tile) {
   } else {
     const id = t.kind === 'none' ? null : t.id;
     if (state.filter === id) return;
+    // filtros que trazem ajustes junto (ex.: Natal liga a vinheta): desfaz os do anterior e aplica os do novo
+    const prev = FILTERS.find((f) => f.id === state.filter)?.adjust;
+    const next = FILTERS.find((f) => f.id === id)?.adjust;
+    if (prev) for (const k of Object.keys(prev) as AdjustKey[]) (state.adjust as unknown as Record<string, number>)[k] = DEFAULT_ADJUST[k];
+    if (next) Object.assign(state.adjust, next);
+    if (prev || next) syncUI(true);
     state.filter = id;
     renderer.setLut(getLut(id));
     markActiveTile();
@@ -3037,6 +3043,36 @@ document.addEventListener('pointerdown', (e) => {
   if (!pop.hidden && !pop.contains(e.target as Node) && !(e.target as Element).closest('#export')) closePop();
 });
 
+// Logo Rizzo (marca d'água) no cantinho de baixo, à direita — mesmo tamanho das fotos dela:
+// largura ≈ 12,3% do lado menor, margem ≈ 4,8% à direita e 4,1% embaixo
+const wmBox = $<HTMLInputElement>('wmOn');
+wmBox.checked = localStorage.getItem('rizzo.wm') !== '0';
+wmBox.onchange = () => localStorage.setItem('rizzo.wm', wmBox.checked ? '1' : '0');
+let wmImg: Promise<HTMLImageElement> | null = null;
+function loadWm() {
+  wmImg ??= new Promise((res, rej) => {
+    const im = new Image();
+    im.onload = () => res(im);
+    im.onerror = () => rej(new Error('logo não carregou'));
+    im.src = `${import.meta.env.BASE_URL}brand/rizzo-marca.png`;
+  });
+  return wmImg;
+}
+async function withWatermark(src: HTMLCanvasElement): Promise<HTMLCanvasElement> {
+  const logo = await loadWm();
+  const out = document.createElement('canvas');
+  out.width = src.width;
+  out.height = src.height;
+  const x = out.getContext('2d')!;
+  x.drawImage(src, 0, 0);
+  const side = Math.min(out.width, out.height);
+  const lw = side * 0.123;
+  const lh = (lw * logo.height) / logo.width;
+  x.imageSmoothingQuality = 'high';
+  x.drawImage(logo, out.width - side * 0.048 - lw, out.height - side * 0.041 - lh, lw, lh);
+  return out;
+}
+
 $('doExport').onclick = async () => {
   if (!original) return;
   const btn = $<HTMLButtonElement>('doExport');
@@ -3044,8 +3080,8 @@ $('doExport').onclick = async () => {
   btn.textContent = 'Processando…';
   await new Promise((r) => setTimeout(r, 30));
   try {
-    const c = document.createElement('canvas');
-    const ex = new Renderer(c, true);
+    const glc = document.createElement('canvas');
+    const ex = new Renderer(glc, true);
     // no celular a memória é menor: limita a 4096 px para não travar
     const lim = Math.min(ex.maxTextureSize, isMobile() ? 4096 : 8192, exportQ === 'small' ? 2048 : Infinity);
     if (cropping) endCrop(true);
@@ -3058,6 +3094,7 @@ $('doExport').onclick = async () => {
     ex.setLut(getLut(state.filter));
     ex.setMask(maskS, maskB);
     ex.render(state);
+    const c = wmBox.checked ? await withWatermark(glc) : glc;
     const blob: Blob | null = await new Promise((r) => c.toBlob(r, fmt, exportQ === 'small' ? 0.82 : 0.97));
     const folderId = $<HTMLSelectElement>('folderSel').value;
     let thumb: Blob | null = null;
