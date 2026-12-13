@@ -131,13 +131,13 @@ function requestRender() {
     scheduleHistogram();
     if (thumbWanted) {
       thumbWanted = false;
-      const tw = 360;
+      const tw = 720;
       const t = document.createElement('canvas');
       const k = Math.min(1, tw / Math.max(view.width, view.height));
       t.width = Math.max(1, Math.round(view.width * k));
       t.height = Math.max(1, Math.round(view.height * k));
       t.getContext('2d')!.drawImage(view, 0, 0, t.width, t.height);
-      t.toBlob((b) => (lastThumb = b), 'image/jpeg', 0.8);
+      t.toBlob((b) => (lastThumb = b), 'image/jpeg', 0.85);
     }
   });
 }
@@ -528,6 +528,8 @@ function renderSheetTab() {
     img.src = blobUrl(tb2 ?? ph.blob);
     img.alt = ph.name;
     img.loading = 'lazy';
+    // miniaturas antigas eram pequenas (360 px) e ficavam borradas no mosaico grande: refaz
+    if (tb2 && tb2 === ph.thumb) img.onload = () => Math.max(img.naturalWidth, img.naturalHeight) < 600 && sharpenThumb(ph, img);
     card.append(img);
     if (isOrig(ph)) {
       const badge = document.createElement('span');
@@ -634,6 +636,19 @@ async function renderCarModels() {
       strip.append(c);
     }
   }
+}
+
+const thumbJobs = new Set<string>();
+async function sharpenThumb(ph: SavedPhoto, img: HTMLImageElement) {
+  if (thumbJobs.has(ph.id)) return;
+  thumbJobs.add(ph.id);
+  const t = await makeThumb(ph.blob, 720);
+  if (!t) return;
+  ph.thumb = t;
+  const cur = await getPhoto(ph.id);
+  if (cur) await putPhoto({ ...cur, thumb: t });
+  img.onload = null;
+  img.src = blobUrl(t);
 }
 
 async function deleteSelected() {
@@ -1246,7 +1261,8 @@ function applyGeo() {
   const g = clone(viewGeo());
   if (builtGeo && previewCanvas && sameGeo(g, builtGeo)) return;
   const out = outSize(g, origW, origH);
-  const max = Math.min(2048, renderer.maxTextureSize);
+  // prévia nítida mesmo com zoom (antes era 2048 px)
+  const max = Math.min(isMobile() ? 2560 : 3072, renderer.maxTextureSize);
   const s = Math.min(1, max / Math.max(out.w, out.h));
   previewCanvas = renderGeo(original, origW, origH, g, Math.max(1, Math.round(out.w * s)), Math.max(1, Math.round(out.h * s)));
   renderer.setImage(previewCanvas, previewCanvas.width, previewCanvas.height);
@@ -3086,25 +3102,35 @@ $('doExport').onclick = async () => {
   try {
     const glc = document.createElement('canvas');
     const ex = new Renderer(glc, true);
-    // no celular a memória é menor: limita a 4096 px para não travar
-    const lim = Math.min(ex.maxTextureSize, isMobile() ? 4096 : 8192, exportQ === 'small' ? 2048 : Infinity);
     if (cropping) endCrop(true);
     const out = outSize(state.geo, origW, origH);
-    const s = Math.min(1, lim / Math.max(out.w, out.h));
-    const w = Math.max(1, Math.round(out.w * s)), h = Math.max(1, Math.round(out.h * s));
-    const src: TexImageSource = renderGeo(original, origW, origH, state.geo, w, h);
-    ex.setImage(src, w, h);
+    // Grande = tamanho original. Só reduz se o aparelho não aguentar:
+    // lado máximo da placa de vídeo e, no celular, o limite de área de canvas do iPhone (16,7 MP).
+    const side = exportQ === 'small' ? 2048 : ex.maxTextureSize;
+    const area = isMobile() && exportQ !== 'small' ? 16_777_216 : Infinity;
+    let s = Math.min(1, side / Math.max(out.w, out.h), Math.sqrt(area / (out.w * out.h)));
+    let w = 0,
+      h = 0;
+    for (let tries = 0; tries < 4; tries++) {
+      w = Math.max(1, Math.floor(out.w * s));
+      h = Math.max(1, Math.floor(out.h * s));
+      const src: TexImageSource = renderGeo(original, origW, origH, state.geo, w, h);
+      ex.setImage(src, w, h);
+      // o navegador pode encolher o desenho sem avisar se faltar memória: confere e tenta menor
+      if (ex.gl.drawingBufferWidth === w && ex.gl.drawingBufferHeight === h) break;
+      s *= 0.8;
+    }
     ex.setCurves(curveBytes(state.curves));
     ex.setLut(getLut(state.filter));
     ex.setMask(maskS, maskB);
     ex.render(state);
     const c = wmBox.checked ? await withWatermark(glc) : glc;
-    const blob: Blob | null = await new Promise((r) => c.toBlob(r, fmt, exportQ === 'small' ? 0.82 : 0.97));
+    const blob: Blob | null = await new Promise((r) => c.toBlob(r, fmt, exportQ === 'small' ? 0.9 : 0.97));
     const folderId = $<HTMLSelectElement>('folderSel').value;
     let thumb: Blob | null = null;
     if (folderId && folderId !== '__new') {
       const t = document.createElement('canvas');
-      const k = 360 / Math.max(w, h);
+      const k = 720 / Math.max(w, h);
       t.width = Math.max(1, Math.round(w * k));
       t.height = Math.max(1, Math.round(h * k));
       t.getContext('2d')!.drawImage(c, 0, 0, t.width, t.height);
