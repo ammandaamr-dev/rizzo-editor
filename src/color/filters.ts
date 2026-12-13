@@ -14,14 +14,14 @@ export interface FilterDef {
   adjust?: Partial<Adjust>;
 }
 
-export const GROUPS = ['Natal', 'Natural', 'Filme', 'Moody', 'Cinema', 'Vintage', 'P&B'] as const;
+export const GROUPS = ['Rizzo', 'Natural', 'Filme', 'Moody', 'Cinema', 'Vintage', 'P&B'] as const;
 
 export const FILTERS: FilterDef[] = [
   // ——— Natal: tirado da edição da Amanda (IMG_5306 x original IMG_5307) ———
   {
     id: 'natal',
     name: 'Natal',
-    group: 'Natal',
+    group: 'Rizzo',
     hint: 'Luzes douradas, pele quente, mais contraste e cantos escuros',
     recipe: {
       curves: {
@@ -32,6 +32,46 @@ export const FILTERS: FilterDef[] = [
       sat: 1.145,
     },
     adjust: { vignette: -52 },
+  },
+  // ——— Lago: preset do Lightroom da Amanda ("Lago versão atualizada.xmp"), traduzido ———
+  // Lightroom → app: exposição +0.28 EV, contraste +28, realces -10, sombras +8, brancos +16,
+  // pretos -4, temp +6 / matiz +11, vibração +7, saturação +6, nitidez 19, granulado 11 (tam. 49,
+  // aspereza 51), brilho 3, vinheta -63 (ponto médio 38). HSL e color grading vão na LUT.
+  {
+    id: 'lago',
+    name: 'Lago',
+    group: 'Rizzo',
+    hint: 'Seu preset do Lightroom: luminoso, contraste suave, laranjas e amarelos contidos, cantos escuros',
+    recipe: {
+      // sombras +5 do color grading
+      curves: { m: [[0, 0.012], [0.25, 0.262], [1, 1]] },
+      hsl: [
+        { hue: 0, shift: 0.3, sat: 1.04 },
+        { hue: 30, shift: -2.4, sat: 0.93, lum: 0.94 },
+        { hue: 60, shift: -3, sat: 0.91, lum: 0.88 },
+        { hue: 120, shift: 1.8, sat: 1.01, lum: 1.08 },
+      ],
+      // tonalização dividida (16°/2, 15°/1) + meios-tons 23°/4: um toque quente bem leve
+      split: { shadows: [16, 0.05], highlights: [19, 0.04] },
+    },
+    adjust: {
+      exposure: 14,
+      contrast: 16,
+      highlights: -9,
+      shadows: 8,
+      whites: 12,
+      blacks: -4,
+      temperature: 4,
+      tint: 6,
+      vibrance: 7,
+      saturation: 6,
+      sharpen: 12,
+      grain: 10,
+      grainSize: 45,
+      grainRough: 51,
+      glow: 3,
+      vignette: -48,
+    },
   },
   // ——— Natural / limpo ———
   {

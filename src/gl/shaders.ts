@@ -351,5 +351,7 @@ void main() {
     c = mix(c, vec3(0.98, 0.42, 0.28), m * 0.5 * uShowMask);
   }
 
+  // dithering: tira as "faixas" em céu, água e degradês (meio degrau de 8 bits, invisível)
+  c += (hash(gl_FragCoord.xy) + hash(gl_FragCoord.xy + 31.7) - 1.0) / 255.0;
   o = vec4(clamp(c, 0.0, 1.0), 1.0);
 }`;

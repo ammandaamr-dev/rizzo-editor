@@ -3078,6 +3078,23 @@ function loadWm() {
   });
   return wmImg;
 }
+/** O navegador consegue um canvas desse tamanho? (no iPhone antigo ele falha calado e sai em branco) */
+function canvasFits(w: number, h: number) {
+  const c = document.createElement('canvas');
+  c.width = w;
+  c.height = h;
+  try {
+    const x = c.getContext('2d');
+    if (!x) return false;
+    x.fillStyle = '#f00';
+    x.fillRect(w - 1, h - 1, 1, 1);
+    return x.getImageData(w - 1, h - 1, 1, 1).data[0] === 255;
+  } catch {
+    return false;
+  } finally {
+    c.width = c.height = 0;
+  }
+}
 async function withWatermark(src: HTMLCanvasElement): Promise<HTMLCanvasElement> {
   const logo = await loadWm();
   const out = document.createElement('canvas');
@@ -3105,15 +3122,19 @@ $('doExport').onclick = async () => {
     if (cropping) endCrop(true);
     const out = outSize(state.geo, origW, origH);
     // Grande = tamanho original. Só reduz se o aparelho não aguentar:
-    // lado máximo da placa de vídeo e, no celular, o limite de área de canvas do iPhone (16,7 MP).
+    // lado máximo da placa de vídeo e o limite de canvas do navegador
+    // (iPhone com iOS 17 ou antes: 16,7 MP; iOS 18 em diante: 67 MP — testa na hora).
     const side = exportQ === 'small' ? 2048 : ex.maxTextureSize;
-    const area = isMobile() && exportQ !== 'small' ? 16_777_216 : Infinity;
-    let s = Math.min(1, side / Math.max(out.w, out.h), Math.sqrt(area / (out.w * out.h)));
+    let s = Math.min(1, side / Math.max(out.w, out.h));
     let w = 0,
       h = 0;
-    for (let tries = 0; tries < 4; tries++) {
+    for (let tries = 0; tries < 6; tries++) {
       w = Math.max(1, Math.floor(out.w * s));
       h = Math.max(1, Math.floor(out.h * s));
+      if (!canvasFits(w, h)) {
+        s *= 0.85;
+        continue;
+      }
       const src: TexImageSource = renderGeo(original, origW, origH, state.geo, w, h);
       ex.setImage(src, w, h);
       // o navegador pode encolher o desenho sem avisar se faltar memória: confere e tenta menor
