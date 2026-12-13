@@ -2591,3 +2591,21 @@ body.is-locked .app {
     padding-bottom: 20px;
   }
 }
+
+/* Logo Rizzo na prévia: mesmo lugar e tamanho da foto exportada */
+.frame {
+  container-type: size;
+}
+.wm-preview {
+  position: absolute;
+  right: min(4.8cqw, 4.8cqh);
+  bottom: min(4.1cqw, 4.1cqh);
+  width: min(12.3cqw, 12.3cqh);
+  height: auto;
+  pointer-events: none;
+  user-select: none;
+}
+.app:not([data-wm='on']) .wm-preview,
+.app[data-cropping='on'] .wm-preview {
+  display: none;
+}

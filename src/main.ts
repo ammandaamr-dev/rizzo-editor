@@ -3047,7 +3047,11 @@ document.addEventListener('pointerdown', (e) => {
 // largura ≈ 12,3% do lado menor, margem ≈ 4,8% à direita e 4,1% embaixo
 const wmBox = $<HTMLInputElement>('wmOn');
 wmBox.checked = localStorage.getItem('rizzo.wm') !== '0';
-wmBox.onchange = () => localStorage.setItem('rizzo.wm', wmBox.checked ? '1' : '0');
+app.dataset.wm = wmBox.checked ? 'on' : 'off';
+wmBox.onchange = () => {
+  localStorage.setItem('rizzo.wm', wmBox.checked ? '1' : '0');
+  app.dataset.wm = wmBox.checked ? 'on' : 'off';
+};
 let wmImg: Promise<HTMLImageElement> | null = null;
 function loadWm() {
   wmImg ??= new Promise((res, rej) => {
