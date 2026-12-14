@@ -14,6 +14,7 @@ import { curveEditor, curveBytes } from './ui/curves';
 import { makeSample } from './sample';
 import { smartSelect } from './select';
 import { detectPeople, detectorLoaded } from './detect';
+import { isRaw, isPhotoFile, developRaw } from './raw';
 import { SUN_PRESETS, applyPreset, cssColor, type Sun } from './color/sun';
 import {
   History,
@@ -813,15 +814,16 @@ async function deleteSelected() {
 
 $('folderFiles').onchange = async () => {
   const input = $<HTMLInputElement>('folderFiles');
-  const files = [...(input.files ?? [])].filter((f) => f.type.startsWith('image/') || /\.(heic|heif)$/i.test(f.name));
+  const files = [...(input.files ?? [])].filter(isPhotoFile);
   input.value = '';
   if (!sheetFolder || !files.length) return;
   const f = sheetFolder;
   let n = 0;
-  for (const file of files) {
+  for (const file0 of files) {
     n++;
-    toast(`Adicionando ${n} de ${files.length}…`);
+    toast(isRaw(file0) ? `Revelando RAW ${n} de ${files.length}…` : `Adicionando ${n} de ${files.length}…`);
     try {
+      const file = isRaw(file0) ? await developRaw(file0, canvasFits) : file0;
       await savePhoto(f.id, file.name, file, await makeThumb(file), { kind: 'original' });
     } catch (err) {
       console.warn(err);
@@ -1354,9 +1356,19 @@ function updateHistoryButtons() {
 
 // ———————————————————————————————— Abrir imagem
 async function openFile(file: File) {
-  if (!file.type.startsWith('image/')) {
+  if (!isPhotoFile(file)) {
     toast('Esse arquivo não é uma imagem');
     return;
+  }
+  if (isRaw(file)) {
+    toast('Revelando o RAW… (alguns segundos)');
+    try {
+      file = await developRaw(file, canvasFits);
+    } catch (err) {
+      console.error(err);
+      toast('Não consegui revelar esse RAW');
+      return;
+    }
   }
   try {
     const bmp = await createImageBitmap(file, { imageOrientation: 'from-image' } as ImageBitmapOptions);
@@ -2982,7 +2994,7 @@ function stepCount() {
 }
 $<HTMLInputElement>('pickFiles').onchange = async () => {
   const input = $<HTMLInputElement>('pickFiles');
-  pending = [...(input.files ?? [])].filter((f) => f.type.startsWith('image/') || /\.(heic|heif)$/i.test(f.name));
+  pending = [...(input.files ?? [])].filter(isPhotoFile);
   input.value = '';
   if (!pending.length) return;
   keep = pending.map(() => true);
@@ -3017,6 +3029,11 @@ $<HTMLInputElement>('pickFiles').onchange = async () => {
   // miniaturas leves, uma de cada vez (não pesa a memória do celular)
   const gen = ++stepGen;
   for (let i = 0; i < pending.length; i++) {
+    if (isRaw(pending[i])) {
+      // RAW: a miniatura aparece depois de revelar; aqui só a etiqueta
+      imgs[i].closest('.gal-card')?.classList.add('is-raw');
+      continue;
+    }
     const t = await makeThumb(pending[i], 480);
     if (gen !== stepGen) return;
     const u = URL.createObjectURL(t ?? pending[i]);
@@ -3107,9 +3124,15 @@ $('stepCreate').onclick = async () => {
     const folder = await createFolder(name);
     localStorage.setItem('rizzo.lastFolder', folder.id);
     let n = 0;
-    for (const file of files) {
-      btn.textContent = `Guardando ${++n} de ${files.length}…`;
-      await savePhoto(folder.id, file.name, file, await makeThumb(file), { kind: 'original' });
+    for (const file0 of files) {
+      btn.textContent = isRaw(file0) ? `Revelando RAW ${++n} de ${files.length}…` : `Guardando ${++n} de ${files.length}…`;
+      try {
+        const file = isRaw(file0) ? await developRaw(file0, canvasFits) : file0;
+        await savePhoto(folder.id, file.name, file, await makeThumb(file), { kind: 'original' });
+      } catch (err) {
+        console.warn(err);
+        toast(`Não consegui abrir ${file0.name}`);
+      }
     }
     closeStep();
     await refreshFolders();
@@ -3169,7 +3192,7 @@ window.addEventListener('drop', (e) => {
 // ———————————————————————————————— Exportar
 const pop = $('exportPop');
 let fmt = 'image/jpeg';
-let exportQ: 'small' | 'large' = 'large';
+let exportQ: 'small' | 'large' | 'max' = 'large';
 setupSeg($('fmtSeg'), 'data-fmt', (v) => {
   fmt = v;
   paintSeg($('fmtSeg'), 'data-fmt', v);
@@ -3295,7 +3318,9 @@ $('doExport').onclick = async () => {
     ex.setMask(maskS, maskB);
     ex.render(state);
     const c = wmBox.checked ? await withWatermark(glc) : glc;
-    const blob: Blob | null = await new Promise((r) => c.toBlob(r, fmt, exportQ === 'small' ? 0.9 : 0.97));
+    // Máxima: JPG 100% (sem perda visível, arquivo grande); se escolher PNG, sai sem nenhuma compressão
+    const q = exportQ === 'small' ? 0.9 : exportQ === 'max' ? 1 : 0.97;
+    const blob: Blob | null = await new Promise((r) => c.toBlob(r, fmt, q));
     const folderId = $<HTMLSelectElement>('folderSel').value;
     let thumb: Blob | null = null;
     if (folderId && folderId !== '__new') {

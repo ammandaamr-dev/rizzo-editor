@@ -84,7 +84,7 @@
               <button class="primary-btn" id="open2">Escolher fotos</button>
               <button class="ghost-btn" id="newFolderMain">Criar uma pasta nova</button>
             </div>
-            <small>JPG, PNG ou WebP</small>
+            <small>JPG, PNG, WebP ou RAW (ARW, DNG, NEF, CR2…)</small>
           </div>
           <div class="folders" id="folders">
             <div class="folders-head">
@@ -285,8 +285,9 @@
       </div>
       <div class="group-title">Qualidade</div>
       <div class="q-cards" id="sizeSeg">
-        <button data-size="small"><strong>Pequena</strong><small>2048 px · arquivo leve, ideal para redes e WhatsApp</small></button>
-        <button data-size="large" class="is-on"><strong>Grande</strong><small>Tamanho original · qualidade máxima, para imprimir</small></button>
+        <button data-size="small"><strong>Pequena</strong><small>2048 px · leve, p/ WhatsApp</small></button>
+        <button data-size="large" class="is-on"><strong>Grande</strong><small>Original · JPG 97%</small></button>
+        <button data-size="max"><strong>Máxima</strong><small>Original · JPG 100% ou PNG</small></button>
       </div>
       <div class="group-title">Guardar em pasta</div>
       <select class="folder-select" id="folderSel" aria-label="Pasta"></select>
@@ -387,9 +388,9 @@
     </div>
 
     <div class="toast" id="toast" role="status" aria-live="polite"></div>
-    <input type="file" id="file" accept="image/*" hidden />
-    <input type="file" id="folderFiles" accept="image/*" multiple hidden />
-    <input type="file" id="pickFiles" accept="image/*" multiple hidden />
+    <input type="file" id="file" accept="image/*,.arw,.ARW,.dng,.DNG,.nef,.NEF,.cr2,.CR2,.cr3,.CR3,.raf,.RAF,.orf,.rw2" hidden />
+    <input type="file" id="folderFiles" accept="image/*,.arw,.ARW,.dng,.DNG,.nef,.NEF,.cr2,.CR2,.cr3,.CR3,.raf,.RAF,.orf,.rw2" multiple hidden />
+    <input type="file" id="pickFiles" accept="image/*,.arw,.ARW,.dng,.DNG,.nef,.NEF,.cr2,.CR2,.cr3,.CR3,.raf,.RAF,.orf,.rw2" multiple hidden />
     <input type="file" id="cubeFile" accept=".cube" hidden />
     <script type="module" src="/src/main.ts"></script>
   </body>

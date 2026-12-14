@@ -654,7 +654,7 @@ svg {
 
 .q-cards {
   display: grid;
-  grid-template-columns: 1fr 1fr;
+  grid-template-columns: repeat(3, 1fr);
   gap: 8px;
 }
 .q-cards button {
@@ -2892,4 +2892,16 @@ body {
     letter-spacing: 0.08em;
     text-transform: uppercase;
   }
+}
+
+.gal-card.is-raw::before {
+  content: 'RAW';
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  font: 600 13px var(--f-mono);
+  letter-spacing: 0.2em;
+  color: var(--accent);
+  background: linear-gradient(135deg, #1a1012, #0c0a0b);
 }
