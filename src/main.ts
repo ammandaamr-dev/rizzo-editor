@@ -453,6 +453,12 @@ async function loadSheet() {
   $('sheetInfo').textContent = `${plural(no, 'foto para editar', 'fotos para editar')} · ${plural(nd, 'pronta', 'prontas')} · ${fmtBytes(size)}`;
   renderSheetTab();
 }
+let syncBar = () => {};
+/** Marca/desmarca as fotos sem redesenhar a galeria (assim a tela não pula no celular). */
+function syncSelection() {
+  document.querySelectorAll<HTMLElement>('#sheetGrid .gal-card').forEach((c) => c.classList.toggle('is-sel', selected.has(c.dataset.id ?? '')));
+  syncBar();
+}
 function renderSheetTab() {
   const origs = sheetPhotos.filter(isOrig);
   const done = sheetPhotos.filter((p) => !isOrig(p));
@@ -483,9 +489,11 @@ function renderSheetTab() {
     return;
   }
   const list = sheetTab === 'orig' ? origs : done;
-  // barra de ações
+  // barra de ações (refeita sozinha ao marcar uma foto, sem redesenhar a galeria)
   const bar = $('galleryBar');
+  const renderBar = () => {
   bar.replaceChildren();
+  bar.classList.toggle('is-floating', selecting);
   const btn = (cls: string, label: string, fn: () => void, disabled = false) => {
     const b = document.createElement('button');
     b.className = cls;
@@ -499,12 +507,12 @@ function renderSheetTab() {
     const one = selected.size === 1 ? list.find((p) => selected.has(p.id)) : undefined;
     btn('ghost-btn', 'Copiar edição', () => one && copyEdit(one), !one?.state);
     btn('primary-btn', `Colar edição (${selected.size})`, pasteEdit, !editClip || !selected.size);
-    btn('ghost-btn', `Salvar prontas (${selected.size})`, exportSelected, !list.some((p) => selected.has(p.id) && p.state));
+    btn('ghost-btn', `Salvar (${selected.size})`, exportSelected, !list.some((p) => selected.has(p.id) && p.state));
     const tip = document.createElement('p');
     tip.className = 'hint bar-hint';
     tip.textContent = editClip
       ? `Edição copiada de "${editClip.from}". Marque as fotos que vão receber e toque em "Colar edição".`
-      : 'Marque 1 foto já editada e toque em "Copiar edição". Depois marque as outras e toque em "Colar edição".';
+      : 'Marque 1 foto editada e toque em "Copiar edição". Depois marque as outras e toque em "Colar". "Salvar" manda as marcadas para Prontas.';
     bar.append(tip);
   }
   if (selecting) {
@@ -512,7 +520,7 @@ function renderSheetTab() {
     btn('ghost-btn', selected.size === list.length ? 'Desmarcar todas' : 'Marcar todas', () => {
       if (selected.size === list.length) selected.clear();
       else list.forEach((p) => selected.add(p.id));
-      renderSheetTab();
+      syncSelection();
     });
     btn('link-btn', 'Cancelar', () => {
       selecting = false;
@@ -527,6 +535,9 @@ function renderSheetTab() {
     btn('ghost-btn', 'Baixar tudo em ZIP', () => zipFiles(done, sheetFolder!.name), !done.length);
     if (list.length) btn('ghost-btn', 'Selecionar', () => ((selecting = true), renderSheetTab()));
   }
+  };
+  renderBar();
+  syncBar = renderBar;
   // galeria
   const grid = $('sheetGrid');
   grid.replaceChildren();
@@ -536,6 +547,7 @@ function renderSheetTab() {
     const card = document.createElement('button');
     card.type = 'button';
     card.className = 'gal-card' + (selected.has(ph.id) ? ' is-sel' : '');
+    card.dataset.id = ph.id;
     const img = document.createElement('img');
     const tb2 = isOrig(ph) ? (ph.thumbEdited ?? ph.thumb) : ph.thumb;
     img.src = blobUrl(tb2 ?? ph.blob);
@@ -566,7 +578,8 @@ function renderSheetTab() {
       if (selecting) {
         if (selected.has(ph.id)) selected.delete(ph.id);
         else selected.add(ph.id);
-        renderSheetTab();
+        card.classList.toggle('is-sel', selected.has(ph.id));
+        renderBar();
       } else if (isOrig(ph)) editOriginal(ph);
       else {
         selecting = true;
@@ -682,7 +695,7 @@ function copyEdit(ph: SavedPhoto) {
   save('rizzo.clip', editClip);
   toast('Edição copiada! Agora selecione as outras fotos e toque em "Colar edição"');
   selected.clear();
-  renderSheetTab();
+  syncSelection();
 }
 
 /** Desenha uma foto com uma edição, fora da tela (para miniatura ou para salvar pronta). */
