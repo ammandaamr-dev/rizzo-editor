@@ -494,8 +494,20 @@ function renderSheetTab() {
     bar.append(b);
     return b;
   };
+  if (selecting && sheetTab === 'orig') {
+    const one = selected.size === 1 ? list.find((p) => selected.has(p.id)) : undefined;
+    btn('ghost-btn', 'Copiar edição', () => one && copyEdit(one), !one?.state);
+    btn('primary-btn', `Colar edição (${selected.size})`, pasteEdit, !editClip || !selected.size);
+    btn('ghost-btn', `Salvar prontas (${selected.size})`, exportSelected, !list.some((p) => selected.has(p.id) && p.state));
+    const tip = document.createElement('p');
+    tip.className = 'hint bar-hint';
+    tip.textContent = editClip
+      ? `Edição copiada de "${editClip.from}". Marque as fotos que vão receber e toque em "Colar edição".`
+      : 'Marque 1 foto já editada e toque em "Copiar edição". Depois marque as outras e toque em "Colar edição".';
+    bar.append(tip);
+  }
   if (selecting) {
-    btn('primary-btn danger-btn', `Excluir (${selected.size})`, deleteSelected, !selected.size);
+    btn('ghost-btn danger-text', `Excluir (${selected.size})`, deleteSelected, !selected.size);
     btn('ghost-btn', selected.size === list.length ? 'Desmarcar todas' : 'Marcar todas', () => {
       if (selected.size === list.length) selected.clear();
       else list.forEach((p) => selected.add(p.id));
@@ -508,7 +520,7 @@ function renderSheetTab() {
     });
   } else if (sheetTab === 'orig') {
     btn('primary-btn', '+ Adicionar fotos', () => $<HTMLInputElement>('folderFiles').click());
-    if (list.length) btn('ghost-btn', 'Selecionar', () => ((selecting = true), renderSheetTab()));
+    if (list.length) btn('ghost-btn', 'Selecionar · copiar', () => ((selecting = true), renderSheetTab()));
   } else {
     if (isMobile() && 'canShare' in navigator) btn('primary-btn', 'Salvar no celular', () => shareFiles(done), !done.length);
     btn('ghost-btn', 'Baixar tudo em ZIP', () => zipFiles(done, sheetFolder!.name), !done.length);
@@ -649,6 +661,142 @@ async function sharpenThumb(ph: SavedPhoto, img: HTMLImageElement) {
   if (cur) await putPhoto({ ...cur, thumb: t });
   img.onload = null;
   img.src = blobUrl(t);
+}
+
+// ———— Copiar e colar edições entre as fotos da pasta (como no Lightroom)
+interface EditClip {
+  state: EditState;
+  from: string;
+}
+let editClip: EditClip | null = load<EditClip | null>('rizzo.clip', null);
+const needsPeople = (st: EditState) =>
+  (st.blur?.enabled && st.blur.shape === 'all') || (st.suns ?? []).some((l) => l.on && l.behind) || !!st.adjust?.motionBg;
+
+function copyEdit(ph: SavedPhoto) {
+  if (!ph.state) {
+    toast('Essa foto ainda não tem edição para copiar');
+    return;
+  }
+  editClip = { state: clone(ph.state as EditState), from: ph.name };
+  save('rizzo.clip', editClip);
+  toast('Edição copiada! Agora selecione as outras fotos e toque em "Colar edição"');
+  selected.clear();
+  renderSheetTab();
+}
+
+/** Desenha uma foto com uma edição, fora da tela (para miniatura ou para salvar pronta). */
+async function renderPhoto(bmp: ImageBitmap, st: EditState, mS: Blob | null | undefined, mB: Blob | null | undefined, maxSide: number, wm: boolean) {
+  const out = outSize(st.geo, bmp.width, bmp.height);
+  let k = Math.min(1, maxSide / Math.max(out.w, out.h));
+  let w = 0,
+    h = 0;
+  for (let t = 0; t < 6; t++) {
+    w = Math.max(1, Math.floor(out.w * k));
+    h = Math.max(1, Math.floor(out.h * k));
+    if (canvasFits(w, h)) break;
+    k *= 0.85;
+  }
+  const glc = document.createElement('canvas');
+  const ex = new Renderer(glc, true);
+  ex.setImage(renderGeo(bmp, bmp.width, bmp.height, st.geo, w, h), w, h);
+  ex.setCurves(curveBytes(st.curves));
+  ex.setLut(getLut(st.filter));
+  // máscaras (pessoas / pincel) no tamanho que o editor usa
+  const ms = Math.min(1, 1024 / Math.max(out.w, out.h));
+  const mw = Math.max(1, Math.round(out.w * ms)), mh = Math.max(1, Math.round(out.h * ms));
+  const cs: HTMLCanvasElement[] = [];
+  for (const b of [mS, mB]) {
+    const c = document.createElement('canvas');
+    c.width = mw;
+    c.height = mh;
+    if (b) c.getContext('2d')!.drawImage(await createImageBitmap(b), 0, 0, mw, mh);
+    cs.push(c);
+  }
+  ex.setMask(cs[0], cs[1]);
+  ex.render(st);
+  const c = wm ? await withWatermark(glc) : glc;
+  const copy = document.createElement('canvas');
+  copy.width = c.width;
+  copy.height = c.height;
+  copy.getContext('2d')!.drawImage(c, 0, 0);
+  ex.dispose();
+  return copy;
+}
+const jpeg = (c: HTMLCanvasElement, q: number) => new Promise<Blob>((r, j) => c.toBlob((b) => (b ? r(b) : j(new Error('falha'))), 'image/jpeg', q));
+
+async function pasteEdit() {
+  if (!editClip || !selected.size || !sheetFolder) return;
+  const list = sheetPhotos.filter((p) => isOrig(p) && selected.has(p.id));
+  const clip = editClip.state;
+  let n = 0;
+  for (const ph of list) {
+    toast(`Colando a edição ${++n} de ${list.length}…`);
+    try {
+      const bmp = await createImageBitmap(ph.blob, { imageOrientation: 'from-image' } as ImageBitmapOptions);
+      const base = (ph.state as EditState | undefined) ?? defaultState();
+      // cor, luz, desfoque e sol vêm da cópia; recorte/giro de cada foto continua o dela
+      const st: EditState = { ...clone(clip), geo: clone(base.geo ?? DEFAULT_GEO) };
+      st.adjust = { ...DEFAULT_ADJUST, ...st.adjust };
+      let mS = ph.maskS ?? null;
+      let mB = ph.maskB ?? null;
+      if (needsPeople(st) && !mS) {
+        // acha as pessoas desta foto (cada foto tem as pessoas num lugar)
+        const out = outSize(st.geo, bmp.width, bmp.height);
+        const k = Math.min(1, 2048 / Math.max(out.w, out.h));
+        const work = renderGeo(bmp, bmp.width, bmp.height, st.geo, Math.round(out.w * k), Math.round(out.h * k));
+        const ms = Math.min(1, 1024 / Math.max(out.w, out.h));
+        const m = await detectPeople(work as HTMLCanvasElement, Math.max(1, Math.round(out.w * ms)), Math.max(1, Math.round(out.h * ms)));
+        mS = await jpegOrPng(m);
+        mB = null;
+      }
+      const th = await renderPhoto(bmp, st, mS, mB, 720, false);
+      bmp.close();
+      await putPhoto({ ...ph, state: st, maskS: mS, maskB: mB, thumbEdited: await jpeg(th, 0.85) });
+    } catch (err) {
+      console.error(err);
+      toast(`Não consegui colar em ${ph.name}`);
+    }
+  }
+  toast(`${plural(list.length, 'foto recebeu', 'fotos receberam')} a edição`);
+  selecting = false;
+  selected.clear();
+  await loadSheet();
+}
+// máscara precisa de transparência: PNG
+const jpegOrPng = (c: HTMLCanvasElement) => new Promise<Blob>((r, j) => c.toBlob((b) => (b ? r(b) : j(new Error('falha'))), 'image/png'));
+
+/** Salva as fotos selecionadas (já editadas) como prontas, em tamanho grande, de uma vez. */
+async function exportSelected() {
+  if (!sheetFolder) return;
+  const list = sheetPhotos.filter((p) => isOrig(p) && selected.has(p.id) && p.state);
+  if (!list.length) {
+    toast('Selecione fotos que já tenham edição');
+    return;
+  }
+  const fid = sheetFolder.id;
+  let n = 0;
+  for (const ph of list) {
+    toast(`Salvando ${++n} de ${list.length} em tamanho grande…`);
+    try {
+      const bmp = await createImageBitmap(ph.blob, { imageOrientation: 'from-image' } as ImageBitmapOptions);
+      const st = ph.state as EditState;
+      const big = await renderPhoto(bmp, st, ph.maskS, ph.maskB, 1e9, wmBox.checked);
+      bmp.close();
+      const blob = await jpeg(big, 0.97);
+      big.width = big.height = 0;
+      const name = `${ph.name.replace(/\.[^.]+$/, '') || 'foto'}-rizzo.jpg`;
+      await savePhoto(fid, name, blob, await makeThumb(blob, 720), { kind: 'edited', bw: st.adjust.saturation <= -100 || undefined });
+      await putPhoto({ ...ph, editedAt: Date.now() });
+    } catch (err) {
+      console.error(err);
+      toast(`Não consegui salvar ${ph.name}`);
+    }
+  }
+  toast(`${plural(list.length, 'foto pronta', 'fotos prontas')} na aba "Prontas"`);
+  selecting = false;
+  selected.clear();
+  await loadSheet();
+  renderFolders();
 }
 
 async function deleteSelected() {
