@@ -494,7 +494,8 @@ function renderSheetTab() {
   const bar = $('galleryBar');
   const renderBar = () => {
   bar.replaceChildren();
-  bar.classList.toggle('is-floating', selecting);
+  bar.classList.toggle('is-floating', selecting || !!pasteJob);
+
   const btn = (cls: string, label: string, fn: () => void, disabled = false) => {
     const b = document.createElement('button');
     b.className = cls;
@@ -504,6 +505,16 @@ function renderSheetTab() {
     bar.append(b);
     return b;
   };
+  if (pasteJob) {
+    // enquanto cola: barra de progresso e botão de parar
+    const job = pasteJob;
+    const box = document.createElement('div');
+    box.className = 'paste-progress';
+    box.innerHTML = `<div class="paste-row"><strong>Colando a edição: ${job.n} de ${job.total}</strong><span>Não feche esta tela</span></div><div class="paste-track"><i style="width:${Math.round(((job.n - 1) / job.total) * 100)}%"></i></div>`;
+    bar.append(box);
+    btn('link-btn', job.stop ? 'Parando…' : 'Parar', () => ((job.stop = true), syncBar()), job.stop);
+    return;
+  }
   if (selecting && sheetTab === 'orig') {
     const one = selected.size === 1 ? list.find((p) => selected.has(p.id)) : undefined;
     btn('ghost-btn', 'Copiar edição', () => {
@@ -742,19 +753,33 @@ async function renderPhoto(bmp: ImageBitmap, st: EditState, mS: Blob | null | un
 }
 const jpeg = (c: HTMLCanvasElement, q: number) => new Promise<Blob>((r, j) => c.toBlob((b) => (b ? r(b) : j(new Error('falha'))), 'image/jpeg', q));
 
+let pasteJob: { n: number; total: number; stop: boolean } | null = null;
+/** Abre a foto já num tamanho menor (rápido e leve); se o navegador não souber, abre inteira. */
+async function decodeSmall(blob: Blob, side = 1600) {
+  try {
+    return await createImageBitmap(blob, { imageOrientation: 'from-image', resizeWidth: side, resizeQuality: 'high' } as ImageBitmapOptions);
+  } catch {
+    return createImageBitmap(blob, { imageOrientation: 'from-image' } as ImageBitmapOptions);
+  }
+}
 async function pasteEdit() {
   if (!editClip) {
     toast('Primeiro copie uma edição: abra a foto editada e clique em "Copiar edição" lá em cima, ou marque só ela aqui e clique em "Copiar edição".');
     return;
   }
-  if (!selected.size || !sheetFolder) return;
+  if (!selected.size || !sheetFolder || pasteJob) return;
   const list = sheetPhotos.filter((p) => isOrig(p) && selected.has(p.id));
   const clip = editClip.state;
-  let n = 0;
+  const job = (pasteJob = { n: 0, total: list.length, stop: false });
+  syncBar();
+  let ok = 0;
   for (const ph of list) {
-    toast(`Colando a edição ${++n} de ${list.length}…`);
+    if (job.stop) break;
+    job.n++;
+    syncBar();
     try {
-      const bmp = await createImageBitmap(ph.blob, { imageOrientation: 'from-image' } as ImageBitmapOptions);
+      // para colar não precisa da foto inteira: a miniatura e a busca de pessoas usam uma cópia menor
+      const bmp = await decodeSmall(ph.blob);
       const base = (ph.state as EditState | undefined) ?? defaultState();
       // cor, luz, desfoque e sol vêm da cópia; recorte/giro de cada foto continua o dela
       const st: EditState = { ...clone(clip), geo: clone(base.geo ?? DEFAULT_GEO) };
@@ -773,13 +798,29 @@ async function pasteEdit() {
       }
       const th = await renderPhoto(bmp, st, mS, mB, 720, false);
       bmp.close();
-      await putPhoto({ ...ph, state: st, maskS: mS, maskB: mB, thumbEdited: await jpeg(th, 0.85) });
+      const thumbEdited = await jpeg(th, 0.85);
+      th.width = th.height = 0;
+      const upd = { ...ph, state: st, maskS: mS, maskB: mB, thumbEdited };
+      await putPhoto(upd);
+      Object.assign(ph, upd);
+      ok++;
+      // mostra na hora a foto já com a edição
+      const card = document.querySelector<HTMLElement>(`#sheetGrid .gal-card[data-id="${ph.id}"]`);
+      if (card) {
+        const img = card.querySelector('img');
+        if (img) img.src = blobUrl(thumbEdited);
+        const badge = card.querySelector('.gal-badge');
+        if (badge && !ph.editedAt) (badge.className = 'gal-badge is-wip'), (badge.textContent = 'Em edição');
+        card.classList.remove('is-sel');
+        selected.delete(ph.id);
+      }
     } catch (err) {
       console.error(err);
       toast(`Não consegui colar em ${ph.name}`);
     }
   }
-  toast(`${plural(list.length, 'foto recebeu', 'fotos receberam')} a edição`);
+  pasteJob = null;
+  toast(job.stop ? `Parei: ${plural(ok, 'foto recebeu', 'fotos receberam')} a edição` : `${plural(ok, 'foto recebeu', 'fotos receberam')} a edição`);
   selecting = false;
   selected.clear();
   await loadSheet();

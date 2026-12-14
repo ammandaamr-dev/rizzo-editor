@@ -2947,3 +2947,31 @@ body {
     margin: 0;
   }
 }
+
+.paste-progress {
+  flex: 1 1 100%;
+  display: grid;
+  gap: 8px;
+}
+.paste-row {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+  font-size: 13px;
+}
+.paste-row span {
+  color: var(--muted, #a99);
+  font-size: 12px;
+}
+.paste-track {
+  height: 6px;
+  border-radius: 99px;
+  background: rgba(255, 255, 255, 0.08);
+  overflow: hidden;
+}
+.paste-track i {
+  display: block;
+  height: 100%;
+  background: linear-gradient(90deg, #9c1428, #b8222c, #d4a043);
+  transition: width 300ms ease-out;
+}
