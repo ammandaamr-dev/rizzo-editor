@@ -420,6 +420,7 @@ let sheetPhotos: SavedPhoto[] = [];
 let selecting = false;
 const selected = new Set<string>();
 let folderCtx: { folderId: string; photoId: string } | null = null;
+const syncCopyTop = () => ($('copyEditTop').hidden = !folderCtx);
 const sheetUrls: string[] = [];
 const isOrig = (p: SavedPhoto) => p.kind === 'original';
 const blobUrl = (b: Blob) => {
@@ -505,8 +506,11 @@ function renderSheetTab() {
   };
   if (selecting && sheetTab === 'orig') {
     const one = selected.size === 1 ? list.find((p) => selected.has(p.id)) : undefined;
-    btn('ghost-btn', 'Copiar edição', () => one && copyEdit(one), !one?.state);
-    btn('primary-btn', `Colar edição (${selected.size})`, pasteEdit, !editClip || !selected.size);
+    btn('ghost-btn', 'Copiar edição', () => {
+      if (one) copyEdit(one);
+      else toast(selected.size ? 'Para copiar, deixe marcada só 1 foto (a que já está editada)' : 'Marque a foto já editada para copiar a edição dela');
+    });
+    btn('primary-btn', `Colar edição (${selected.size})`, pasteEdit, !selected.size);
     btn('ghost-btn', `Salvar (${selected.size})`, exportSelected, !list.some((p) => selected.has(p.id) && p.state));
     const tip = document.createElement('p');
     tip.className = 'hint bar-hint';
@@ -739,7 +743,11 @@ async function renderPhoto(bmp: ImageBitmap, st: EditState, mS: Blob | null | un
 const jpeg = (c: HTMLCanvasElement, q: number) => new Promise<Blob>((r, j) => c.toBlob((b) => (b ? r(b) : j(new Error('falha'))), 'image/jpeg', q));
 
 async function pasteEdit() {
-  if (!editClip || !selected.size || !sheetFolder) return;
+  if (!editClip) {
+    toast('Primeiro copie uma edição: abra a foto editada e clique em "Copiar edição" lá em cima, ou marque só ela aqui e clique em "Copiar edição".');
+    return;
+  }
+  if (!selected.size || !sheetFolder) return;
   const list = sheetPhotos.filter((p) => isOrig(p) && selected.has(p.id));
   const clip = editClip.state;
   let n = 0;
@@ -877,6 +885,7 @@ async function editOriginal(ph: SavedPhoto) {
     updateHistoryButtons();
   }
   folderCtx = { folderId: ph.folderId, photoId: ph.id };
+  syncCopyTop();
   savedMask = null;
   lastThumb = ph.thumbEdited ?? null;
   localStorage.setItem('rizzo.lastFolder', ph.folderId);
@@ -934,7 +943,7 @@ $('sheetDelete').onclick = async () => {
   if (!confirm(`Apagar a pasta "${sheetFolder.name}" e todas as fotos dela? Não dá para desfazer.`)) return;
   await deleteFolder(sheetFolder.id);
   if (localStorage.getItem('rizzo.lastFolder') === sheetFolder.id) localStorage.removeItem('rizzo.lastFolder');
-  if (folderCtx?.folderId === sheetFolder.id) folderCtx = null;
+  if (folderCtx?.folderId === sheetFolder.id) (folderCtx = null), syncCopyTop();
   closeSheet();
   renderFolders();
   toast('Pasta apagada');
@@ -1247,6 +1256,7 @@ $('carSave').onclick = async () => {
 async function goHome() {
   if (saveTimer || thumbWanted) await saveNow();
   folderCtx = null;
+  syncCopyTop();
   previewCanvas = null;
   original = null;
   currentId = null;
@@ -1398,6 +1408,7 @@ function setImage(src: ImageBitmap | HTMLCanvasElement, w: number, h: number) {
   origW = w;
   origH = h;
   folderCtx = null;
+  syncCopyTop();
   state = defaultState();
   cropping = null;
   builtGeo = null;
@@ -3161,6 +3172,12 @@ $('stepCreate').onclick = async () => {
 };
 $<HTMLInputElement>('stepName').onkeydown = (e) => {
   if (e.key === 'Enter') $('stepNext').click();
+};
+$('copyEditTop').onclick = async () => {
+  if (saveTimer) await saveNow();
+  editClip = { state: clone(state), from: fileName };
+  save('rizzo.clip', editClip);
+  toast('Edição copiada! Volte para a pasta, marque as fotos e clique em "Colar edição"');
 };
 $('open').onclick = () => (previewCanvas ? goHome() : fileInput.click());
 fileInput.onchange = () => {
