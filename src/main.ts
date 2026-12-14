@@ -949,12 +949,39 @@ async function shareFiles(list: SavedPhoto[] | File[]) {
   }
   toast('Este celular não deixa mandar tudo de uma vez. Use o ZIP.');
 }
+/** Um ZIP só com centenas de fotos fica grande demais (o navegador trava e o formato ZIP para em 4 GB):
+ *  divide em partes de até ~500 MB e baixa uma depois da outra. */
+const ZIP_PART = 500_000_000;
 async function zipFiles(list: { name: string; blob: Blob; created: number }[], name: string) {
-  toast('Montando o ZIP…');
+  const groups: (typeof list)[] = [];
+  let cur: typeof list = [];
+  let size = 0;
+  for (const p of list) {
+    if (cur.length && (size + p.blob.size > ZIP_PART || cur.length >= 300)) {
+      groups.push(cur);
+      cur = [];
+      size = 0;
+    }
+    cur.push(p);
+    size += p.blob.size;
+  }
+  if (cur.length) groups.push(cur);
   try {
-    const zip = await makeZip(list.map((p) => ({ name: p.name, blob: p.blob, date: p.created })));
-    download(zip, `${safeName(name)}.zip`);
-    toast(`ZIP pronto: ${plural(list.length, 'foto', 'fotos')}`);
+    for (const [gi, g] of groups.entries()) {
+      const tag = groups.length > 1 ? ` (parte ${gi + 1} de ${groups.length})` : '';
+      const zip = await makeZip(
+        g.map((p) => ({ name: p.name, blob: p.blob, date: p.created })),
+        (i) => i % 10 === 0 && toast(`Montando o ZIP${tag}: foto ${i + 1} de ${g.length}…`),
+      );
+      download(zip, `${safeName(name)}${groups.length > 1 ? ` - parte ${gi + 1} de ${groups.length}` : ''}.zip`);
+      // dá tempo do navegador começar a baixar antes da próxima parte
+      if (gi < groups.length - 1) await new Promise((r) => setTimeout(r, 2500));
+    }
+    toast(
+      groups.length > 1
+        ? `Pronto: ${plural(list.length, 'foto', 'fotos')} em ${groups.length} arquivos ZIP. Se o navegador perguntar, permita vários downloads.`
+        : `ZIP pronto: ${plural(list.length, 'foto', 'fotos')}`,
+    );
   } catch (err) {
     toast(`Erro ao montar o ZIP: ${(err as Error).message}`);
   }
@@ -977,7 +1004,7 @@ function download(blob: Blob, name: string) {
   a.href = URL.createObjectURL(blob);
   a.download = name;
   a.click();
-  setTimeout(() => URL.revokeObjectURL(a.href), 8000);
+  setTimeout(() => URL.revokeObjectURL(a.href), 600000);
 }
 $('sheetDelete').onclick = async () => {
   if (!sheetFolder) return;

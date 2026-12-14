@@ -95,15 +95,22 @@ function crc32(d: Uint8Array) {
   for (let i = 0; i < d.length; i++) c = CRC[(c ^ d[i]) & 0xff] ^ (c >>> 8);
   return (c ^ 0xffffffff) >>> 0;
 }
-export async function makeZip(files: { name: string; blob: Blob; date: number }[]): Promise<Blob> {
+export async function makeZip(files: { name: string; blob: Blob; date: number }[], onFile?: (i: number) => void): Promise<Blob> {
   const parts: BlobPart[] = [];
   const central: Uint8Array<ArrayBuffer>[] = [];
   let offset = 0;
   const enc = new TextEncoder();
-  for (const f of files) {
-    const data = new Uint8Array(await f.blob.arrayBuffer());
-    const name = enc.encode(f.name) as Uint8Array<ArrayBuffer>;
-    const crc = crc32(data);
+  const used = new Set<string>();
+  for (const [fi, f] of files.entries()) {
+    onFile?.(fi);
+    // nomes repetidos viram "foto (2).jpg" para uma não apagar a outra ao extrair
+    let nm = f.name;
+    for (let k = 2; used.has(nm.toLowerCase()); k++) nm = f.name.replace(/(\.[^.]*)?$/, ` (${k})$1`);
+    used.add(nm.toLowerCase());
+    // lê só para calcular o CRC; no ZIP entra o próprio arquivo (não fica tudo na memória)
+    const crc = crc32(new Uint8Array(await f.blob.arrayBuffer()));
+    const data = { length: f.blob.size };
+    const name = enc.encode(nm) as Uint8Array<ArrayBuffer>;
     const d = new Date(f.date);
     const time = (d.getHours() << 11) | (d.getMinutes() << 5) | (d.getSeconds() >> 1);
     const date = ((d.getFullYear() - 1980) << 9) | ((d.getMonth() + 1) << 5) | d.getDate();
@@ -118,7 +125,7 @@ export async function makeZip(files: { name: string; blob: Blob; date: number }[
     lh.setUint32(18, data.length, true);
     lh.setUint32(22, data.length, true);
     lh.setUint16(26, name.length, true);
-    parts.push(lh.buffer, name, data);
+    parts.push(lh.buffer, name, f.blob);
     const ch = new DataView(new ArrayBuffer(46));
     ch.setUint32(0, 0x02014b50, true);
     ch.setUint16(4, 20, true);
